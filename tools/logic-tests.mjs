@@ -31,7 +31,7 @@ vm.runInContext(`{ const Real = Date; let current = Real.now();
 vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal', 'appointment'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
-  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
+  todayActions, saveMedication, medicationDraftError, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
   medChangeAsked, medChangeDefault, medChangeEarliest, undoMedicationChange, medJoinTargets, joinMedication, medicationSnapshot, restoreMedicationSnapshot, apptMeds };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
@@ -741,6 +741,20 @@ test('the change question comes up only for a noted medication whose name, dose,
   assert.equal(app.medChangeAsked({ ...editDraft({ dose: '20' }), id: '' }), false);
   startNoted({}, {});
   assert.equal(app.medChangeAsked(editDraft({ dose: '20' })), false);
+});
+test('medicationDraftError matches saveMedication field errors', () => {
+  startNoted();
+  const bad = [{ name: '' }, { dose: 'abc' }, { unit: 'zz' }, { left: '5', perDose: '0' }, { slots: ['x'.repeat(21), 'Evening'] }, { id: 'gone' }];
+  for (const over of bad) {
+    const d = editDraft(over);
+    const msg = app.medicationDraftError(d);
+    assert.notEqual(msg, '');
+    assert.equal(msg, app.saveMedication(d));
+  }
+  const ok = editDraft({ dose: '20' });
+  const before = JSON.stringify([app.S.meds, app.S.doses]);
+  assert.equal(app.medicationDraftError(ok), '');
+  assert.equal(JSON.stringify([app.S.meds, app.S.doses]), before);
 });
 test('a name change defaults to a different medication; anything else to a new dose', () => {
   startNoted();

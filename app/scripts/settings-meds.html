@@ -115,7 +115,8 @@
   //   'other' a different medication: the old one is archived with its history and a new one starts today.
   // Anything else edits in place. Moving the start date is a correction, refused where it would pass the first change or
   // leave noted doses before the start.
-  function saveMedication(draft) {
+  // The draft's own fields, read the way saveMedication uses them.
+  function medDraftFields(draft) {
     const name = String(draft.name || '').trim();
     const doseText = String(draft.dose == null ? '' : draft.dose).trim();
     const dose = doseText === '' ? 0 : Number(doseText);
@@ -130,6 +131,11 @@
     const why = String(draft.why || '').trim();
     const leftText = String(draft.left == null ? '' : draft.left).trim(), perDoseText = String(draft.perDose == null ? '' : draft.perDose).trim();
     const pillsLeft = prn || leftText === '' ? null : Number(leftText), pillsPerDose = perDoseText === '' ? 1 : Number(perDoseText);
+    return { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose };
+  }
+  // '' when the draft's own fields are valid, else the message saveMedication would return for them. Changes nothing.
+  function medicationDraftError(draft) {
+    const { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose } = medDraftFields(draft);
     if (!name) return 'Add a name for this medication';
     if (name.length > 40) return 'Keep the name to 40 characters.';
     if (!Number.isFinite(dose) || dose < 0) return 'Enter the dose as a number, like 150.';
@@ -142,8 +148,14 @@
     if (times.some(time => time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return 'Enter valid dose times or leave them blank.';
     if (slots.some(slot => slot.length > 20)) return 'Keep each dose name to 20 characters.';
     if (why.length > 500) return 'Keep the note to 500 characters.';
+    if (draft.id && !S.meds.some(med => med.id === draft.id)) return 'This medication is no longer available.';
+    return '';
+  }
+  function saveMedication(draft) {
+    const error = medicationDraftError(draft);
+    if (error) return error;
+    const { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose } = medDraftFields(draft);
     const existingIndex = draft.id ? S.meds.findIndex(med => med.id === draft.id) : -1;
-    if (draft.id && existingIndex < 0) return 'This medication is no longer available.';
     const previousMed = existingIndex >= 0 ? S.meds[existingIndex] : null;
     const today = localToday();
     const previousStart = previousMed ? dateKey(previousMed.startDate) : '';
