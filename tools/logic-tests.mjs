@@ -792,11 +792,16 @@ test('moving the start date is a correction, refused where it would pass a chang
   assert.equal(app.saveMedication(editDraft({ start: '2026-10-20' })), '');
   same([app.S.meds.length, app.S.meds[0].id, app.dateKey(app.S.meds[0].startDate), 'changes' in app.S.meds[0]], [1, 'daily', '2026-10-20', false]);
 });
-test('a new dose with a new number of pills per dose restarts the count', () => {
-  startNoted({ supply: { left: 30, perDose: 1, asOf: '2026-11-01T12:00:00.000Z' } }, {});
-  app.S.doses = noted(['2026-11-01']);
-  assert.equal(app.saveMedication(editDraft({ dose: '20', left: '28', perDose: '2' })), '');
-  const m = app.S.meds[0];
-  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf], ['daily', 28, 2, new context.Date('2026-11-09T12:00:00').toISOString()]);
-  assert.equal(m.changes.length, 1);
+test('a new dose with a new number of pills per dose restarts the count; the same count and pills per dose keep it', () => {
+  const asOf = new context.Date('2026-11-02T12:00:00').toISOString();   // after the doses noted on Nov 1, in every zone
+  startNoted({ supply: { left: 30, perDose: 1, asOf } }, noted(['2026-11-01']));
+  const left = String(app.supplyLeft(app.S.meds[0]));
+  assert.equal(left, '30');
+  assert.equal(app.saveMedication(editDraft({ dose: '20', left, perDose: '2' })), '');
+  let m = app.S.meds[0];
+  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf, m.changes.length], ['daily', 30, 2, new context.Date('2026-11-09T12:00:00').toISOString(), 1]);
+  startNoted({ supply: { left: 30, perDose: 1, asOf } }, noted(['2026-11-01']));
+  assert.equal(app.saveMedication(editDraft({ dose: '20', left, perDose: '1' })), '');
+  m = app.S.meds[0];
+  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf, m.changes.length], ['daily', 30, 1, asOf, 1]);
 });

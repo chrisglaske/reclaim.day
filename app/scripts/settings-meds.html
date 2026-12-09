@@ -207,7 +207,7 @@
     });
     if (preserveScheduleHistory || !changes.length) delete nextMedication.changes;
     else nextMedication.changes = changes;
-    // Saving restarts the count from the number shown, so a changed schedule (a new copy of the medication) keeps counting from there.
+    // Saving restarts the count from the number shown when it or the pills per dose changed, or for a different medication (a new id).
     // An unchanged count keeps counting from when it was set, so doses noted later for an earlier time still count.
     if (pillsLeft !== null && id === (previousMed && previousMed.id) && previousMed.supply &&
       pillsLeft === supplyLeft(previousMed) && pillsPerDose === previousMed.supply.perDose) nextMedication.supply = previousMed.supply;
