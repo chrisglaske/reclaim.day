@@ -58,6 +58,31 @@
     return logicObject(medication) ? medication : null;
   }
 
+  // Every version of a medication's dose and schedule, oldest first, the current one last. Each has the name, catalog id, dose,
+  // unit, freq and slots, plus `from` and `until` as day keys; a version covers `from` up to but not including `until`
+  // (`until` is '' for the current one). A medication without a `changes` list has the single current version.
+  function medVersions(medication) {
+    const med = resolveMedication(medication);
+    if (!med) return [];
+    const versions = [];
+    let from = dateKey(med.startDate);
+    (Array.isArray(med.changes) ? med.changes : []).forEach(change => {
+      versions.push({ name: change.name, catalogId: change.catalogId, dose: change.dose, unit: change.unit, freq: change.freq,
+        slots: change.slots.slice(), from: from, until: change.until });
+      from = change.until;
+    });
+    versions.push({ name: med.name, catalogId: med.catalogId, dose: med.dose, unit: med.unit, freq: med.freq,
+      slots: med.slots.slice(), from: from, until: '' });
+    return versions;
+  }
+
+  // The version of a medication in effect on a day (any version for a day before it started: the first).
+  function medVersion(medication, day) {
+    const versions = medVersions(medication);
+    const key = dateKey(day);
+    return versions.find(version => !version.until || key < version.until) || versions[versions.length - 1] || null;
+  }
+
   // The dose notes saved for one medication on one day, skipping anything that isn't an object (hand-edited or damaged data).
   function medicationEvents(medication, day) {
     const med = resolveMedication(medication);

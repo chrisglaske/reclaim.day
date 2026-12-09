@@ -31,7 +31,7 @@ vm.runInContext(`{ const Real = Date; let current = Real.now();
 vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
-  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney };`, context);
+  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -600,4 +600,44 @@ test('money under 100 shows cents, 100 and up whole', () => {
   same([8.47, 25, 99.99, 99.996, 100, 1240.5, -3].map(amount => money(amount, 'USD', 'en-US')), ['$8.47', '$25.00', '$99.99', '$100.00', '$100', '$1,241', '$0.00']);
   assert.equal(money(8.5, 'EUR', 'en-US'), '€8.50');
   assert.equal(money(8.5, 'EUR', 'de-DE'), '8,50 €');
+});
+
+const oldVersion = (over = {}) => ({ until: '2026-02-01', name: 'Sample', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'], ...over });
+test('a medication without changes has one version', () => {
+  same(app.medVersions(medication()), [{ name: 'Sample', catalogId: '', dose: 10, unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], from: '2026-01-01', until: '' }]);
+});
+test('each day reads the version in effect', () => {
+  const m = medication({ dose: 300, freq: 2, changes: [oldVersion()] });
+  assert.equal(app.medVersion(m, '2026-01-31').dose, 150);
+  assert.equal(app.medVersion(m, '2026-02-01').dose, 300);
+  assert.equal(app.medVersion(m, '2026-02-01').from, '2026-02-01');
+  assert.equal(app.medVersion(m, '2026-01-31').from, '2026-01-01');
+  assert.equal(app.medVersion(m, '2026-01-31').until, '2026-02-01');
+});
+test('a malformed changes list is dropped and the medication kept', () => {
+  const bad = [
+    [{ until: 'nope', dose: 1 }],
+    [oldVersion({ until: '2026-03-01' }), oldVersion({ until: '2026-02-01' })],
+    [oldVersion({ until: '2026-01-01' })],
+    [oldVersion({ until: '2025-12-01' })],
+    [oldVersion({ unit: 'bottles' })],
+    [oldVersion({ freq: 7 })],
+    [oldVersion({ dose: 'lots' })],
+    [oldVersion({ slots: 'Morning' })]
+  ];
+  for (const changes of bad) {
+    start({ meds: [medication({ changes })] });
+    assert.equal(app.S.meds.length, 1);
+    assert.equal(app.S.meds[0].changes, undefined);
+  }
+  start({ meds: [medication({ changes: [] })] });
+  assert.equal(app.S.meds[0].changes, undefined);
+});
+test('a good changes list survives load', () => {
+  const changes = [oldVersion({ until: '2026-02-01' }), oldVersion({ until: '2026-03-01', dose: 200, freq: 'prn', slots: [] })];
+  start({ meds: [medication({ changes })] });
+  same(app.S.meds[0].changes, changes);
+  const copy = JSON.parse(JSON.stringify(app.S));
+  app.applyState(copy);
+  same(app.S.meds[0].changes, changes);
 });
