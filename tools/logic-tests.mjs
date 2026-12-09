@@ -913,6 +913,21 @@ test('joining keeps the versions of both copies in order', () => {
   same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-11-10', 75], ['2026-12-01', 150], ['2026-12-05', 200]]);
   same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-10-31', '2026-11-10', '2026-12-01', '2026-12-05']);
 });
+test('the appointment summary counts the scheduled days before a switch to as needed', () => {
+  setNow('2026-12-09T12:00:00');
+  const doses = {};
+  daysFrom('2026-11-09', '2026-12-06').forEach(d => { doses[d] = { b: [{ slot: 0, at: d + 'T08:00:00' }] }; });
+  doses['2026-12-08'] = { b: [{ slot: -1, at: '2026-12-08T15:00:00' }] };
+  start({ meds: [medication({ id: 'b', name: 'Sample', dose: 5, freq: 'prn', slots: [], startDate: '2026-11-09T12:00:00',
+    changes: [oldVersion({ until: '2026-12-07', dose: 5 })] })], doses });
+  const row = app.apptMeds({ start: '2026-11-10', end: '2026-12-09', label: 'Last 30 days' }, new Set(['b']))[0];
+  same([row.prn, row.plan, row.line], [true, 'As needed', 'All doses taken on 27 of 27 days · 1 dose as needed on 1 day']);
+  assert.equal(row.glance, 'Sample 5 mg: all doses on 27 of 27 days · 1 dose as needed on 1 day');
+  const recent = app.apptMeds({ start: '2026-12-07', end: '2026-12-09', label: 'x' }, new Set(['b']))[0];
+  same([recent.line, recent.glance], ['1 dose on 1 day', 'Sample 5 mg: 1 dose on 1 day']);
+  const before = app.apptMeds({ start: '2026-11-10', end: '2026-12-06', label: 'x' }, new Set(['b']))[0];
+  assert.equal(before.line, 'All doses taken on 27 of 27 days');
+});
 test('the medication snapshot leaves appointments out when there are none', () => {
   startSwitch();
   const snap = app.medicationSnapshot();

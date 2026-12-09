@@ -253,21 +253,15 @@
         const dose = shown.dose ? formatQuantity(shown.dose) + ' ' + shown.unit : '';
         const title = shown.name + (dose ? ' ' + dose : '');
         const changes = apptChanges(med, range);
-        if (med.freq === 'prn') {
-          let total = 0, daysWith = 0, over = 0;
-          const limit = Number(med.dailyLimit) || 0;
-          days.forEach(day => {
-            const n = medicationEvents(med, day).filter(e => Number(e.slot) === -1 && !e.skipped).length;
-            total += n; if (n) daysWith += 1; if (limit && n > limit) over += 1;
-          });
-          const plan = 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '');
-          const line = total ? apptPlural(total, 'dose') + ' on ' + apptPlural(daysWith, 'day') + (over ? ' · over the personal limit on ' + apptPlural(over, 'day') : '') : 'No doses noted';
-          return { id: med.id, title, changes, plan, prn: true, archived: !med.active, line, glance: title + ': ' + line.charAt(0).toLowerCase() + line.slice(1) };
-        }
-        const times = (Array.isArray(med.slots) ? med.slots : []).map((label, i) => {
-          const r = reminders[med.id + ':' + i];
-          return label + (r && /^\d\d:\d\d$/.test(r.time) ? ' ' + apptTime('2000-01-01T' + r.time) : '');
+        // Each day is read by its own version: doses as needed on as-needed days, the schedule on scheduled ones.
+        let total = 0, daysWith = 0, over = 0, prnDays = 0;
+        const limit = Number(med.dailyLimit) || 0;
+        days.filter(day => (medVersion(med, day) || med).freq === 'prn').forEach(day => {
+          const n = medicationEvents(med, day).filter(e => Number(e.slot) === -1 && !e.skipped).length;
+          prnDays += 1; total += n; if (n) daysWith += 1; if (limit && n > limit) over += 1;
         });
+        const asNeeded = asWord => apptPlural(total, 'dose') + (asWord ? ' as needed' : '') + ' on ' + apptPlural(daysWith, 'day') +
+          (over ? ' · over the personal limit on ' + apptPlural(over, 'day') : '');
         let sched = 0, complete = 0, skips = 0, late = 0;
         const reasons = new Map();
         days.forEach(day => {
@@ -284,12 +278,23 @@
             }
           });
         });
+        if (med.freq === 'prn' && !sched) {
+          const plan = 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '');
+          const line = total ? asNeeded(false) : 'No doses noted';
+          return { id: med.id, title, changes, plan, prn: true, archived: !med.active, line, glance: title + ': ' + line.charAt(0).toLowerCase() + line.slice(1) };
+        }
+        const extra = total ? ' · ' + asNeeded(true) : '';
+        const times = (Array.isArray(med.slots) ? med.slots : []).map((label, i) => {
+          const r = reminders[med.id + ':' + i];
+          return label + (r && /^\d\d:\d\d$/.test(r.time) ? ' ' + apptTime('2000-01-01T' + r.time) : '');
+        });
         const why = [...reasons].map(([r, n]) => r + (n > 1 ? ' (' + n + ')' : '')).join(', ');
         const parts = [sched ? 'All doses taken on ' + complete + ' of ' + apptPlural(sched, 'day') : 'No scheduled days in this period'];
         if (skips) parts.push(apptPlural(skips, 'dose') + ' skipped' + (why ? ': ' + why : ''));
         if (late) parts.push(apptPlural(late, 'dose') + ' taken over an hour late');
-        return { id: med.id, title, changes, plan: times.join(', ') || 'Scheduled', prn: false, archived: !med.active, line: parts.join(' · '),
-          glance: title + ': ' + (sched ? 'all doses on ' + complete + ' of ' + apptPlural(sched, 'day') : 'no scheduled days') + (skips ? ' · ' + skips + ' skipped' + (why ? ' (' + why + ')' : '') : '') };
+        const plan = med.freq === 'prn' ? 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '') : times.join(', ') || 'Scheduled';
+        return { id: med.id, title, changes, plan, prn: med.freq === 'prn', archived: !med.active, line: parts.join(' · ') + extra,
+          glance: title + ': ' + (sched ? 'all doses on ' + complete + ' of ' + apptPlural(sched, 'day') : 'no scheduled days') + (skips ? ' · ' + skips + ' skipped' + (why ? ' (' + why + ')' : '') : '') + extra };
       });
   }
 
