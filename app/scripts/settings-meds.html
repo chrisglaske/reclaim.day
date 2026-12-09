@@ -323,11 +323,16 @@
       delete S.profile.companion.reminders[oldId + ':' + slot];
       delete S.profile.companion.reminderActions[oldId + ':' + slot];
     }
+    // An appointment that listed both keeps one entry, in the old one's place, with both notes (the old one's first).
     (Array.isArray(S.profile.companion.appointments) ? S.profile.companion.appointments : []).forEach(appt => {
       if (!logicObject(appt) || !Array.isArray(appt.meds)) return;
-      const seen = new Set();
-      appt.meds = appt.meds.map(ref => logicObject(ref) && ref.id === oldId ? Object.assign({}, ref, { id: newId }) : ref)
-        .filter(ref => { if (!logicObject(ref)) return true; if (seen.has(ref.id)) return false; seen.add(ref.id); return true; });
+      const listed = id => appt.meds.filter(ref => logicObject(ref) && ref.id === id);
+      const both = listed(oldId).concat(listed(newId));
+      if (!both.length || both[0].id !== oldId) return;
+      const notes = [...new Set(both.map(ref => typeof ref.note === 'string' ? ref.note : '').filter(Boolean))];
+      const merged = Object.assign({}, ...both.slice().reverse(), { id: newId });
+      if (notes.length) merged.note = notes.join('; ');
+      appt.meds = appt.meds.filter(ref => ref === both[0] || !both.includes(ref)).map(ref => ref === both[0] ? merged : ref);
     });
     return true;
   }

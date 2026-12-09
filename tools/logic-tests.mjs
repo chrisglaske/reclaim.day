@@ -913,6 +913,20 @@ test('joining keeps the versions of both copies in order', () => {
   same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-11-10', 75], ['2026-12-01', 150], ['2026-12-05', 200]]);
   same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-10-31', '2026-11-10', '2026-12-01', '2026-12-05']);
 });
+test('joining merges the notes an appointment had for both copies and leaves other appointments alone', () => {
+  const refs = (one, two) => [{ id: 'old', note: one }, { id: 'new', note: two }];
+  startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true, reminders: {}, reminderActions: {}, appointments: [
+    { id: 'a1', day: '2026-12-20', meds: refs('Ask about sleep', 'Ask about the dose') },
+    { id: 'a2', day: '2026-12-21', meds: refs('Same', 'Same') },
+    { id: 'a3', day: '2026-12-22', meds: [{ id: 'new' }, { id: 'old', note: 'Only here' }] },
+    { id: 'a4', day: '2026-12-23', meds: [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }] }] } } } });
+  assert.equal(app.joinMedication('old', 'new'), true);
+  const appts = app.S.profile.companion.appointments;
+  same(appts[0].meds, [{ id: 'new', note: 'Ask about sleep; Ask about the dose' }]);
+  same(appts[1].meds, [{ id: 'new', note: 'Same' }]);
+  same(appts[2].meds, [{ id: 'new', note: 'Only here' }]);
+  same(appts[3].meds, [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }]);
+});
 test('the appointment summary counts the scheduled days before a switch to as needed', () => {
   setNow('2026-12-09T12:00:00');
   const doses = {};
