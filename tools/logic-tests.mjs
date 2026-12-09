@@ -28,11 +28,11 @@ const context = vm.createContext({ window: {}, document: {}, requestAnimationFra
 vm.runInContext(`{ const Real = Date; let current = Real.now();
   globalThis.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [current])); } static now() { return current; } };
   globalThis.__clock = at => { current = new Real(at).getTime(); }; }`, context);
-vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal'].map(source).join('\n') + `
+vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal', 'appointment'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
   todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
-  medChangeAsked, medChangeDefault, medChangeEarliest, undoMedicationChange, medJoinTargets, joinMedication, medicationSnapshot, restoreMedicationSnapshot };`, context);
+  medChangeAsked, medChangeDefault, medChangeEarliest, undoMedicationChange, medJoinTargets, joinMedication, medicationSnapshot, restoreMedicationSnapshot, apptMeds };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -900,4 +900,14 @@ test('the medication snapshot leaves appointments out when there are none', () =
   app.S.profile.companion.appointments = [{ id: 'a1', day: '2026-12-20' }];
   app.restoreMedicationSnapshot(snap);
   assert.equal('appointments' in app.S.profile.companion, false);
+});
+test('the appointment summary names a medication change inside the range', () => {
+  start({ meds: [medication({ id: 'b', name: 'Bupropion', dose: 300, freq: 1, slots: ['Morning'], startDate: '2026-10-31T12:00:00',
+    changes: [oldVersion({ until: '2026-12-01', name: 'Bupropion' })] })], doses: {} });
+  setNow('2026-12-09T12:00:00');
+  const rows = app.apptMeds({ start: '2026-11-10', end: '2026-12-09', label: 'Last 30 days' }, new Set(['b']));
+  same(rows[0].changes, ['Since Dec 1 (was 150 mg once a day for 31 days)']);
+  assert.equal(rows[0].title, 'Bupropion 300 mg');
+  assert.ok(rows[0].line.startsWith('All doses taken on'), rows[0].line);
+  same(app.apptMeds({ start: '2026-12-02', end: '2026-12-09', label: 'x' }, new Set(['b']))[0].changes, []);
 });
