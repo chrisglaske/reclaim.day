@@ -851,54 +851,54 @@ test('undoing a change to fewer doses drops the dose times past the last one', (
   same(Object.keys(app.S.profile.companion.reminderActions), ['daily:0']);
 });
 
-// Made-up dose notes in the shape of a real switch: 150 mg once a day from Oct 31 to Nov 30 (archived), 300 mg from Dec 1.
+// A made-up switch: 150 mg once a day from Aug 31 to Sep 30 (archived), then 300 mg from Oct 1.
 const daysFrom = (first, last) => { const out = []; for (let d = first; d <= last; d = app.dayOffset(d, 1)) out.push(d); return out; };
 const bupropion = (over = {}) => medication({ name: 'Bupropion', dose: 150, freq: 1, slots: ['Morning'], ...over });
-const startSwitch = ({ oldLast = '2026-11-30', newStart = '2026-12-01', extra = {} } = {}) => {
-  setNow('2026-12-09T12:00:00');
+const startSwitch = ({ oldLast = '2026-09-30', newStart = '2026-10-01', extra = {} } = {}) => {
+  setNow('2026-10-09T12:00:00');
   const doses = {};
-  daysFrom('2026-10-31', oldLast).forEach(d => { doses[d] = { old: [{ slot: 0, at: d + 'T09:00:00' }] }; });
-  daysFrom(newStart, '2026-12-08').forEach(d => { doses[d] = { ...doses[d], new: [{ slot: 0, at: d + 'T09:30:00' }] }; });
-  start({ meds: [bupropion({ id: 'old', startDate: '2026-10-31T12:00:00', active: false }),
-    bupropion({ id: 'new', dose: 300, startDate: newStart + 'T12:00:00', whyThisHelps: 'Mood', supply: { left: 20, perDose: 1, asOf: '2026-12-01T12:00:00' } }),
-    medication({ id: 'other', name: 'Other', startDate: '2026-12-02T12:00:00' })], doses, ...extra });
+  daysFrom('2026-08-31', oldLast).forEach(d => { doses[d] = { old: [{ slot: 0, at: d + 'T09:00:00' }] }; });
+  daysFrom(newStart, '2026-10-08').forEach(d => { doses[d] = { ...doses[d], new: [{ slot: 0, at: d + 'T09:30:00' }] }; });
+  start({ meds: [bupropion({ id: 'old', startDate: '2026-08-31T12:00:00', active: false }),
+    bupropion({ id: 'new', dose: 300, startDate: newStart + 'T12:00:00', whyThisHelps: 'Mood', supply: { left: 20, perDose: 1, asOf: '2026-10-01T12:00:00' } }),
+    medication({ id: 'other', name: 'Other', startDate: '2026-10-02T12:00:00' })], doses, ...extra });
 };
 test('a clear switch can be joined; the copy with the same name comes first', () => {
   startSwitch();
   same(app.medJoinTargets('old').map(m => m.id), ['new', 'other']);
   same(app.medJoinTargets('new'), []);   // only an archived medication joins a later one
-  startSwitch({ oldLast: '2026-11-28' });   // three days before the switch: still clear, but four before the other one
+  startSwitch({ oldLast: '2026-09-28' });   // three days before the switch: still clear, but four before the other one
   same(app.medJoinTargets('old').map(m => m.id), ['new']);
 });
 test('a copy archived long before the new one began, or noted after it began, cannot be joined', () => {
-  startSwitch({ oldLast: '2026-11-21' });
+  startSwitch({ oldLast: '2026-09-21' });
   same(app.medJoinTargets('old'), []);
-  startSwitch({ oldLast: '2026-11-27' });
+  startSwitch({ oldLast: '2026-09-27' });
   same(app.medJoinTargets('old').map(m => m.id), []);
-  startSwitch({ oldLast: '2026-12-03' });
+  startSwitch({ oldLast: '2026-10-03' });
   same(app.medJoinTargets('old').map(m => m.id), []);
 });
 test('joining keeps one medication with the earlier copy as its first version and all the notes', () => {
   startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true,
     reminders: { 'old:0': { time: '09:00', label: 'Morning' }, 'new:0': { time: '09:30', label: 'Morning' } },
-    reminderActions: { 'old:0': { day: '2026-11-30' } },
-    appointments: [{ id: 'a1', day: '2026-12-20', meds: [{ id: 'old', note: 'Ask about sleep' }, { id: 'new' }, { id: 'other' }] }] } } } });
-  app.S.doses['2026-12-01'].old = [{ slot: 0, at: '2026-12-01T08:00:00' }];   // noted under both on the day of the switch
-  app.S.doses['2026-11-30'].new = [{ slot: 0, at: '2026-11-30T07:00:00' }];
+    reminderActions: { 'old:0': { day: '2026-09-30' } },
+    appointments: [{ id: 'a1', day: '2026-10-20', meds: [{ id: 'old', note: 'Ask about sleep' }, { id: 'new' }, { id: 'other' }] }] } } } });
+  app.S.doses['2026-10-01'].old = [{ slot: 0, at: '2026-10-01T08:00:00' }];   // noted under both on the day of the switch
+  app.S.doses['2026-09-30'].new = [{ slot: 0, at: '2026-09-30T07:00:00' }];
   const snap = app.medicationSnapshot(), before = JSON.stringify(app.S);
   assert.equal(app.joinMedication('new', 'old'), false);
   assert.equal(app.joinMedication('old', 'missing'), false);
   assert.equal(app.joinMedication('old', 'new'), true);
   same(app.S.meds.map(m => m.id), ['new', 'other']);
   const m = app.S.meds[0];
-  same([m.dose, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left], [300, '2026-10-31', 'Mood', 20]);
-  same(m.changes, [{ until: '2026-12-01', name: 'Bupropion', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'] }]);
-  same(app.S.doses['2026-11-15'], { new: [{ slot: 0, at: '2026-11-15T09:00:00' }] });
-  same(app.S.doses['2026-11-30'], { new: [{ slot: 0, at: '2026-11-30T07:00:00' }] });
-  same(app.S.doses['2026-12-01'], { new: [{ slot: 0, at: '2026-12-01T08:00:00' }] });
-  same(app.S.doses['2026-12-02'], { new: [{ slot: 0, at: '2026-12-02T09:30:00' }] });
-  assert.equal(app.medVersion(m, '2026-11-15').dose, 150);
-  same([app.medDayStatus('new', '2026-11-15').expected, app.medDayStatus('new', '2026-11-15').settled], [1, true]);
+  same([m.dose, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left], [300, '2026-08-31', 'Mood', 20]);
+  same(m.changes, [{ until: '2026-10-01', name: 'Bupropion', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'] }]);
+  same(app.S.doses['2026-09-15'], { new: [{ slot: 0, at: '2026-09-15T09:00:00' }] });
+  same(app.S.doses['2026-09-30'], { new: [{ slot: 0, at: '2026-09-30T07:00:00' }] });
+  same(app.S.doses['2026-10-01'], { new: [{ slot: 0, at: '2026-10-01T08:00:00' }] });
+  same(app.S.doses['2026-10-02'], { new: [{ slot: 0, at: '2026-10-02T09:30:00' }] });
+  assert.equal(app.medVersion(m, '2026-09-15').dose, 150);
+  same([app.medDayStatus('new', '2026-09-15').expected, app.medDayStatus('new', '2026-09-15').settled], [1, true]);
   same(Object.keys(app.S.profile.companion.reminders), ['new:0']);
   same(app.S.profile.companion.reminderActions, {});
   same(app.S.profile.companion.appointments[0].meds, [{ id: 'new', note: 'Ask about sleep' }, { id: 'other' }]);
@@ -907,19 +907,19 @@ test('joining keeps one medication with the earlier copy as its first version an
 });
 test('joining keeps the versions of both copies in order', () => {
   startSwitch();
-  app.S.meds[0].changes = [oldVersion({ until: '2026-11-10', name: 'Bupropion', dose: 75 })];
-  app.S.meds[1].changes = [oldVersion({ until: '2026-12-05', name: 'Bupropion', dose: 200 })];
+  app.S.meds[0].changes = [oldVersion({ until: '2026-09-10', name: 'Bupropion', dose: 75 })];
+  app.S.meds[1].changes = [oldVersion({ until: '2026-10-05', name: 'Bupropion', dose: 200 })];
   assert.equal(app.joinMedication('old', 'new'), true);
-  same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-11-10', 75], ['2026-12-01', 150], ['2026-12-05', 200]]);
-  same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-10-31', '2026-11-10', '2026-12-01', '2026-12-05']);
+  same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-09-10', 75], ['2026-10-01', 150], ['2026-10-05', 200]]);
+  same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-08-31', '2026-09-10', '2026-10-01', '2026-10-05']);
 });
 test('joining merges the notes an appointment had for both copies and leaves other appointments alone', () => {
   const refs = (one, two) => [{ id: 'old', note: one }, { id: 'new', note: two }];
   startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true, reminders: {}, reminderActions: {}, appointments: [
-    { id: 'a1', day: '2026-12-20', meds: refs('Ask about sleep', 'Ask about the dose') },
-    { id: 'a2', day: '2026-12-21', meds: refs('Same', 'Same') },
-    { id: 'a3', day: '2026-12-22', meds: [{ id: 'new' }, { id: 'old', note: 'Only here' }] },
-    { id: 'a4', day: '2026-12-23', meds: [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }] }] } } } });
+    { id: 'a1', day: '2026-10-20', meds: refs('Ask about sleep', 'Ask about the dose') },
+    { id: 'a2', day: '2026-10-21', meds: refs('Same', 'Same') },
+    { id: 'a3', day: '2026-10-22', meds: [{ id: 'new' }, { id: 'old', note: 'Only here' }] },
+    { id: 'a4', day: '2026-10-23', meds: [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }] }] } } } });
   assert.equal(app.joinMedication('old', 'new'), true);
   const appts = app.S.profile.companion.appointments;
   same(appts[0].meds, [{ id: 'new', note: 'Ask about sleep; Ask about the dose' }]);
@@ -928,34 +928,34 @@ test('joining merges the notes an appointment had for both copies and leaves oth
   same(appts[3].meds, [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }]);
 });
 test('the appointment summary counts the scheduled days before a switch to as needed', () => {
-  setNow('2026-12-09T12:00:00');
+  setNow('2026-10-09T12:00:00');
   const doses = {};
-  daysFrom('2026-11-09', '2026-12-06').forEach(d => { doses[d] = { b: [{ slot: 0, at: d + 'T08:00:00' }] }; });
-  doses['2026-12-08'] = { b: [{ slot: -1, at: '2026-12-08T15:00:00' }] };
-  start({ meds: [medication({ id: 'b', name: 'Sample', dose: 5, freq: 'prn', slots: [], startDate: '2026-11-09T12:00:00',
-    changes: [oldVersion({ until: '2026-12-07', dose: 5 })] })], doses });
-  const row = app.apptMeds({ start: '2026-11-10', end: '2026-12-09', label: 'Last 30 days' }, new Set(['b']))[0];
+  daysFrom('2026-09-09', '2026-10-06').forEach(d => { doses[d] = { b: [{ slot: 0, at: d + 'T08:00:00' }] }; });
+  doses['2026-10-08'] = { b: [{ slot: -1, at: '2026-10-08T15:00:00' }] };
+  start({ meds: [medication({ id: 'b', name: 'Sample', dose: 5, freq: 'prn', slots: [], startDate: '2026-09-09T12:00:00',
+    changes: [oldVersion({ until: '2026-10-07', dose: 5 })] })], doses });
+  const row = app.apptMeds({ start: '2026-09-10', end: '2026-10-09', label: 'Last 30 days' }, new Set(['b']))[0];
   same([row.prn, row.plan, row.line], [true, 'As needed', 'All doses taken on 27 of 27 days · 1 dose as needed on 1 day']);
   assert.equal(row.glance, 'Sample 5 mg: all doses on 27 of 27 days · 1 dose as needed on 1 day');
-  const recent = app.apptMeds({ start: '2026-12-07', end: '2026-12-09', label: 'x' }, new Set(['b']))[0];
+  const recent = app.apptMeds({ start: '2026-10-07', end: '2026-10-09', label: 'x' }, new Set(['b']))[0];
   same([recent.line, recent.glance], ['1 dose on 1 day', 'Sample 5 mg: 1 dose on 1 day']);
-  const before = app.apptMeds({ start: '2026-11-10', end: '2026-12-06', label: 'x' }, new Set(['b']))[0];
+  const before = app.apptMeds({ start: '2026-09-10', end: '2026-10-06', label: 'x' }, new Set(['b']))[0];
   assert.equal(before.line, 'All doses taken on 27 of 27 days');
 });
 test('the medication snapshot leaves appointments out when there are none', () => {
   startSwitch();
   const snap = app.medicationSnapshot();
-  app.S.profile.companion.appointments = [{ id: 'a1', day: '2026-12-20' }];
+  app.S.profile.companion.appointments = [{ id: 'a1', day: '2026-10-20' }];
   app.restoreMedicationSnapshot(snap);
   assert.equal('appointments' in app.S.profile.companion, false);
 });
 test('the appointment summary names a medication change inside the range', () => {
-  start({ meds: [medication({ id: 'b', name: 'Bupropion', dose: 300, freq: 1, slots: ['Morning'], startDate: '2026-10-31T12:00:00',
-    changes: [oldVersion({ until: '2026-12-01', name: 'Bupropion' })] })], doses: {} });
-  setNow('2026-12-09T12:00:00');
-  const rows = app.apptMeds({ start: '2026-11-10', end: '2026-12-09', label: 'Last 30 days' }, new Set(['b']));
-  same(rows[0].changes, ['Since Dec 1 (was 150 mg once a day for 31 days)']);
+  start({ meds: [medication({ id: 'b', name: 'Bupropion', dose: 300, freq: 1, slots: ['Morning'], startDate: '2026-08-31T12:00:00',
+    changes: [oldVersion({ until: '2026-10-01', name: 'Bupropion' })] })], doses: {} });
+  setNow('2026-10-09T12:00:00');
+  const rows = app.apptMeds({ start: '2026-09-10', end: '2026-10-09', label: 'Last 30 days' }, new Set(['b']));
+  same(rows[0].changes, ['Since Oct 1 (was 150 mg once a day for 31 days)']);
   assert.equal(rows[0].title, 'Bupropion 300 mg');
   assert.ok(rows[0].line.startsWith('All doses taken on'), rows[0].line);
-  same(app.apptMeds({ start: '2026-12-02', end: '2026-12-09', label: 'x' }, new Set(['b']))[0].changes, []);
+  same(app.apptMeds({ start: '2026-10-02', end: '2026-10-09', label: 'x' }, new Set(['b']))[0].changes, []);
 });
