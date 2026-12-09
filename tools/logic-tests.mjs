@@ -32,7 +32,7 @@ vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settin
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
   todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
-  medChangeAsked, medChangeDefault, medChangeEarliest };`, context);
+  medChangeAsked, medChangeDefault, medChangeEarliest, undoMedicationChange, medJoinTargets, joinMedication, medicationSnapshot, restoreMedicationSnapshot };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -804,4 +804,100 @@ test('a new dose with a new number of pills per dose restarts the count; the sam
   assert.equal(app.saveMedication(editDraft({ dose: '20', left, perDose: '1' })), '');
   m = app.S.meds[0];
   same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf, m.changes.length], ['daily', 30, 1, asOf, 1]);
+});
+
+// Undoing the last change, and joining a medication that was split into two before versions existed.
+test('undoing the last change brings back the version before it and leaves the dose notes alone', () => {
+  startNoted({ dose: 20, freq: 1, slots: ['Morning'], whyThisHelps: 'Kept', supply: { left: 30, perDose: 1, asOf: '2026-11-09T12:00:00' },
+    changes: [oldVersion({ until: '2026-11-03', dose: 5, freq: 2, slots: ['Early', 'Late'] }), oldVersion({ until: '2026-11-07', dose: 10, freq: 2, slots: ['Morning', 'Evening'] })] });
+  app.S.profile.companion.reminders = { 'daily:0': { time: '08:00', label: 'Morning' } };
+  app.S.profile.companion.reminderActions = { 'daily:0': { day: '2026-11-09' } };
+  const doses = JSON.stringify(app.S.doses);
+  assert.equal(app.undoMedicationChange('daily'), true);
+  let m = app.S.meds[0];
+  same([m.id, m.dose, m.freq, m.slots, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left, m.changes.length], ['daily', 10, 2, ['Morning', 'Evening'], '2026-11-01', 'Kept', 30, 1]);
+  assert.equal(JSON.stringify(app.S.doses), doses);
+  assert.equal(app.undoMedicationChange('daily'), true);
+  m = app.S.meds[0];
+  same([m.dose, m.slots, 'changes' in m], [5, ['Early', 'Late'], false]);
+  assert.equal(app.undoMedicationChange('daily'), false);
+  assert.equal(app.undoMedicationChange('missing'), false);
+});
+test('undoing a change to fewer doses drops the dose times past the last one', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-07' })] });
+  app.S.profile.companion.reminders = { 'daily:0': { time: '08:00', label: 'Morning' }, 'daily:1': { time: '20:00', label: 'Evening' } };
+  app.S.profile.companion.reminderActions = { 'daily:0': { day: '2026-11-09' }, 'daily:1': { day: '2026-11-09' } };
+  assert.equal(app.undoMedicationChange('daily'), true);
+  same(Object.keys(app.S.profile.companion.reminders), ['daily:0']);
+  same(Object.keys(app.S.profile.companion.reminderActions), ['daily:0']);
+});
+
+// Made-up dose notes in the shape of a real switch: 150 mg once a day from Oct 31 to Nov 30 (archived), 300 mg from Dec 1.
+const daysFrom = (first, last) => { const out = []; for (let d = first; d <= last; d = app.dayOffset(d, 1)) out.push(d); return out; };
+const bupropion = (over = {}) => medication({ name: 'Bupropion', dose: 150, freq: 1, slots: ['Morning'], ...over });
+const startSwitch = ({ oldLast = '2026-11-30', newStart = '2026-12-01', extra = {} } = {}) => {
+  setNow('2026-12-09T12:00:00');
+  const doses = {};
+  daysFrom('2026-10-31', oldLast).forEach(d => { doses[d] = { old: [{ slot: 0, at: d + 'T09:00:00' }] }; });
+  daysFrom(newStart, '2026-12-08').forEach(d => { doses[d] = { ...doses[d], new: [{ slot: 0, at: d + 'T09:30:00' }] }; });
+  start({ meds: [bupropion({ id: 'old', startDate: '2026-10-31T12:00:00', active: false }),
+    bupropion({ id: 'new', dose: 300, startDate: newStart + 'T12:00:00', whyThisHelps: 'Mood', supply: { left: 20, perDose: 1, asOf: '2026-12-01T12:00:00' } }),
+    medication({ id: 'other', name: 'Other', startDate: '2026-12-02T12:00:00' })], doses, ...extra });
+};
+test('a clear switch can be joined; the copy with the same name comes first', () => {
+  startSwitch();
+  same(app.medJoinTargets('old').map(m => m.id), ['new', 'other']);
+  same(app.medJoinTargets('new'), []);   // only an archived medication joins a later one
+  startSwitch({ oldLast: '2026-11-28' });   // three days before the switch: still clear, but four before the other one
+  same(app.medJoinTargets('old').map(m => m.id), ['new']);
+});
+test('a copy archived long before the new one began, or noted after it began, cannot be joined', () => {
+  startSwitch({ oldLast: '2026-11-21' });
+  same(app.medJoinTargets('old'), []);
+  startSwitch({ oldLast: '2026-11-27' });
+  same(app.medJoinTargets('old').map(m => m.id), []);
+  startSwitch({ oldLast: '2026-12-03' });
+  same(app.medJoinTargets('old').map(m => m.id), []);
+});
+test('joining keeps one medication with the earlier copy as its first version and all the notes', () => {
+  startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true,
+    reminders: { 'old:0': { time: '09:00', label: 'Morning' }, 'new:0': { time: '09:30', label: 'Morning' } },
+    reminderActions: { 'old:0': { day: '2026-11-30' } },
+    appointments: [{ id: 'a1', day: '2026-12-20', meds: [{ id: 'old', note: 'Ask about sleep' }, { id: 'new' }, { id: 'other' }] }] } } } });
+  app.S.doses['2026-12-01'].old = [{ slot: 0, at: '2026-12-01T08:00:00' }];   // noted under both on the day of the switch
+  app.S.doses['2026-11-30'].new = [{ slot: 0, at: '2026-11-30T07:00:00' }];
+  const snap = app.medicationSnapshot(), before = JSON.stringify(app.S);
+  assert.equal(app.joinMedication('new', 'old'), false);
+  assert.equal(app.joinMedication('old', 'missing'), false);
+  assert.equal(app.joinMedication('old', 'new'), true);
+  same(app.S.meds.map(m => m.id), ['new', 'other']);
+  const m = app.S.meds[0];
+  same([m.dose, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left], [300, '2026-10-31', 'Mood', 20]);
+  same(m.changes, [{ until: '2026-12-01', name: 'Bupropion', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'] }]);
+  same(app.S.doses['2026-11-15'], { new: [{ slot: 0, at: '2026-11-15T09:00:00' }] });
+  same(app.S.doses['2026-11-30'], { new: [{ slot: 0, at: '2026-11-30T07:00:00' }] });
+  same(app.S.doses['2026-12-01'], { new: [{ slot: 0, at: '2026-12-01T08:00:00' }] });
+  same(app.S.doses['2026-12-02'], { new: [{ slot: 0, at: '2026-12-02T09:30:00' }] });
+  assert.equal(app.medVersion(m, '2026-11-15').dose, 150);
+  same([app.medDayStatus('new', '2026-11-15').expected, app.medDayStatus('new', '2026-11-15').settled], [1, true]);
+  same(Object.keys(app.S.profile.companion.reminders), ['new:0']);
+  same(app.S.profile.companion.reminderActions, {});
+  same(app.S.profile.companion.appointments[0].meds, [{ id: 'new', note: 'Ask about sleep' }, { id: 'other' }]);
+  app.restoreMedicationSnapshot(snap);
+  assert.equal(JSON.stringify(app.S), before);
+});
+test('joining keeps the versions of both copies in order', () => {
+  startSwitch();
+  app.S.meds[0].changes = [oldVersion({ until: '2026-11-10', name: 'Bupropion', dose: 75 })];
+  app.S.meds[1].changes = [oldVersion({ until: '2026-12-05', name: 'Bupropion', dose: 200 })];
+  assert.equal(app.joinMedication('old', 'new'), true);
+  same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-11-10', 75], ['2026-12-01', 150], ['2026-12-05', 200]]);
+  same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-10-31', '2026-11-10', '2026-12-01', '2026-12-05']);
+});
+test('the medication snapshot leaves appointments out when there are none', () => {
+  startSwitch();
+  const snap = app.medicationSnapshot();
+  app.S.profile.companion.appointments = [{ id: 'a1', day: '2026-12-20' }];
+  app.restoreMedicationSnapshot(snap);
+  assert.equal('appointments' in app.S.profile.companion, false);
 });

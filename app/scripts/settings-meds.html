@@ -42,16 +42,19 @@
       !!dateKey(draft.start) && dateKey(draft.start) < localToday();
   }
 
-  // Everything a medication change can touch, for rolling back a failed save.
+  // Everything a medication change can touch, for rolling back a failed save. Appointments are left out when there are none.
   function medicationSnapshot() {
     const c = S.profile.companion;
-    return JSON.parse(JSON.stringify({ meds: S.meds, doses: S.doses, reminders: c.reminders, reminderActions: c.reminderActions }));
+    return JSON.parse(JSON.stringify({ meds: S.meds, doses: S.doses, reminders: c.reminders, reminderActions: c.reminderActions,
+      appointments: c.appointments }));
   }
   function restoreMedicationSnapshot(snap) {
     S.meds = snap.meds;
     S.doses = snap.doses;
     S.profile.companion.reminders = snap.reminders;
     S.profile.companion.reminderActions = snap.reminderActions;
+    if ('appointments' in snap) S.profile.companion.appointments = snap.appointments;
+    else delete S.profile.companion.appointments;
   }
 
   // The draft's name, dose, unit and how often, read the way saveMedication reads them.
@@ -239,6 +242,94 @@
       if ((scheduleChanged || remindersChanged) && !preserveScheduleHistory) delete S.profile.companion.reminderActions[key];
     }
     return '';
+  }
+
+  // Undo last change: the version before the current one becomes current again. The start date, pill count, note and daily
+  // limit stay, and so do the dose notes. Dose times past the restored number of doses are dropped, as a save does.
+  function undoMedicationChange(medId) {
+    const med = S.meds.find(item => item.id === medId);
+    if (!med || !Array.isArray(med.changes) || !med.changes.length) return false;
+    const last = med.changes.pop();
+    if (med.name !== last.name) {
+      const catalog = medicationCatalogMatch(last.name);
+      med.timeline = catalog ? catalog.timeline || null : null;
+      med.alcohol = catalog ? catalog.alcohol || null : null;
+    }
+    Object.assign(med, { name: last.name, catalogId: last.catalogId || '', dose: Number(last.dose), unit: last.unit, freq: last.freq,
+      slots: last.slots.slice() });
+    if (!med.changes.length) delete med.changes;
+    const c = S.profile.companion;
+    for (let index = 0; index < 4; index += 1) {
+      const key = medId + ':' + index;
+      if (index >= med.slots.length) { delete c.reminders[key]; delete c.reminderActions[key]; }
+      else if (logicObject(c.reminders[key])) c.reminders[key].label = med.slots[index];
+    }
+    return true;
+  }
+
+  // The days with a dose note (taken or skipped) for a medication, oldest first.
+  function medicationNotedDays(medId) {
+    return Object.keys(S.doses).filter(day => logicObject(S.doses[day]) && Array.isArray(S.doses[day][medId]) &&
+      S.doses[day][medId].length > 0).sort();
+  }
+
+  // The active medications an archived one can be joined with: only a clear switch, where the new one began after the old
+  // one's current version and the old one's last dose note is on that day or up to 3 days before it (none after). Those
+  // with the same name come first.
+  function medJoinTargets(oldId) {
+    const old = S.meds.find(item => item.id === oldId);
+    if (!old || old.active || old.deletedAt) return [];
+    const lastNoted = medicationNotedDays(oldId).pop();
+    const versions = medVersions(old);
+    if (!lastNoted || !versions.length) return [];
+    const oldFrom = versions[versions.length - 1].from;
+    const targets = S.meds.filter(med => {
+      const start = logicObject(med) && med.id !== oldId && med.active && !med.deletedAt ? dateKey(med.startDate) : '';
+      return !!start && start > oldFrom && lastNoted <= start && lastNoted >= dayOffset(start, -3);
+    });
+    const sameName = med => med.name.toLocaleLowerCase() === old.name.toLocaleLowerCase() ? 0 : 1;
+    return targets.map((med, index) => ({ med, index })).sort((a, b) => sameName(a.med) - sameName(b.med) || a.index - b.index)
+      .map(item => item.med);
+  }
+
+  // Joins an archived medication into the one that replaced it: the old one's versions come first in the new one's history,
+  // which then starts when the old one did. Its dose notes move over day by day; where both have a note for the same dose
+  // on a day, the earlier one is kept. Its dose times go, and appointments that listed it list the new one instead.
+  function joinMedication(oldId, newId) {
+    if (!medJoinTargets(oldId).some(med => med.id === newId)) return false;
+    const old = S.meds.find(item => item.id === oldId), next = S.meds.find(item => item.id === newId);
+    const switchDay = dateKey(next.startDate);
+    next.changes = (Array.isArray(old.changes) ? old.changes : []).concat([{ until: switchDay, name: old.name,
+      catalogId: old.catalogId || '', dose: Number(old.dose), unit: old.unit, freq: old.freq, slots: old.slots.slice() }],
+    Array.isArray(next.changes) ? next.changes : []);
+    next.startDate = old.startDate;
+    const time = event => { const at = new Date(event.at).getTime(); return Number.isFinite(at) ? at : Infinity; };
+    medicationNotedDays(oldId).forEach(day => {
+      const notes = S.doses[day];
+      let mine = Array.isArray(notes[newId]) ? notes[newId].slice() : [];
+      const moved = notes[oldId].filter(event => {
+        if (!logicObject(event) || Number(event.slot) < 0) return true;
+        const twin = mine.find(other => logicObject(other) && Number(other.slot) === Number(event.slot));
+        if (!twin) return true;
+        if (time(event) >= time(twin)) return false;
+        mine = mine.filter(other => other !== twin);
+        return true;
+      });
+      notes[newId] = moved.concat(mine);
+      delete notes[oldId];
+    });
+    S.meds = S.meds.filter(med => med !== old);
+    for (let slot = 0; slot < 4; slot += 1) {
+      delete S.profile.companion.reminders[oldId + ':' + slot];
+      delete S.profile.companion.reminderActions[oldId + ':' + slot];
+    }
+    (Array.isArray(S.profile.companion.appointments) ? S.profile.companion.appointments : []).forEach(appt => {
+      if (!logicObject(appt) || !Array.isArray(appt.meds)) return;
+      const seen = new Set();
+      appt.meds = appt.meds.map(ref => logicObject(ref) && ref.id === oldId ? Object.assign({}, ref, { id: newId }) : ref)
+        .filter(ref => { if (!logicObject(ref)) return true; if (seen.has(ref.id)) return false; seen.add(ref.id); return true; });
+    });
+    return true;
   }
 
   // Archive (false) or bring back (true). An archived medication keeps its history but leaves Today and Tracking.
