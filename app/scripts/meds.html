@@ -13,10 +13,10 @@
 
   // One day's (today by default) scheduled doses for one medication, each with its dose time (reminders are keyed "medId:slot") and a timing label.
   // Sorted by time only when every dose has one. The first dose not yet noted or skipped is "next", and reads "Due" once its time
-  // has passed. As-needed medications have no schedule, so they get an empty list.
+  // has passed. As-needed medications (on that day) have no schedule, so they get an empty list.
   function trackingDoseSchedule(medication, day = dateKey(todayUI.now), at = todayUI.now) {
     const med = resolveMedication(medication);
-    if (!med || med.freq === 'prn') return [];
+    if (!med || (medVersion(med, day) || med).freq === 'prn') return [];
     const status = medDayStatus(med, day);
     const reminders = S.profile.companion.reminders || {};
     const slots = status.doses.map(dose => {
@@ -93,6 +93,7 @@
 
   // How a medication stands on one day. Scheduled: one entry per dose slot, noted, skipped or still to come. As-needed: one entry
   // per dose noted, with nothing expected. Days before the start date have nothing scheduled. "settled" means every dose is noted or skipped.
+  // The doses, their labels and the dose amount are those of the version in effect that day (see medVersion).
   function medDayStatus(medication, day = localToday()) {
     const med = resolveMedication(medication);
     const key = dateKey(day);
@@ -101,11 +102,12 @@
     }
 
     const dateEligible = !med.startDate || key >= dateKey(med.startDate);
+    const version = medVersion(med, key) || med;
     const added = logicDate(med.addedAt), reminders = S.profile.companion.reminders || {};
     const events = dateEligible ? medicationEvents(med, key) : [];
-    const slots = med.freq === 'prn' || !dateEligible
+    const slots = version.freq === 'prn' || !dateEligible
       ? []
-      : (Array.isArray(med.slots) ? med.slots : []).map((label, index) => {
+      : (Array.isArray(version.slots) ? version.slots : []).map((label, index) => {
           const event = events.find(item => Number(item.slot) === index);
           // A dose saved as "Not taking it today" is handled, but not taken.
           const skipped = !!(event && event.skipped);
@@ -122,23 +124,23 @@
             skipped: skipped,
             reason: skipped && typeof event.reason === 'string' ? event.reason : '',
             at: event && typeof event.at === 'string' ? event.at : null,
-            amount: event ? Number(med.dose) || 0 : 0,
-            unit: med.unit || ''
+            amount: event ? Number(version.dose) || 0 : 0,
+            unit: version.unit || ''
           };
         });
-    const prnEvents = med.freq === 'prn'
+    const prnEvents = version.freq === 'prn'
       ? events.filter(event => Number(event.slot) === -1 && !event.skipped).map(event => ({
           slot: -1,
           label: 'As needed',
           noted: true,
           at: typeof event.at === 'string' ? event.at : null,
-          amount: Number(med.dose) || 0,
-          unit: med.unit || ''
+          amount: Number(version.dose) || 0,
+          unit: version.unit || ''
         }))
       : [];
-    const doses = med.freq === 'prn' ? prnEvents : slots;
+    const doses = version.freq === 'prn' ? prnEvents : slots;
     const expected = slots.filter(slot => !slot.optional).length;
-    const noted = med.freq === 'prn' ? prnEvents.length : slots.filter(slot => slot.noted).length;
+    const noted = version.freq === 'prn' ? prnEvents.length : slots.filter(slot => slot.noted).length;
     const skipped = slots.filter(slot => slot.skipped).length;
     return {
       day: key,
@@ -150,7 +152,7 @@
       skipped: skipped,
       settled: expected > 0 && noted + skipped >= expected,
       hasDoseNoted: noted > 0,
-      prn: med.freq === 'prn',
+      prn: version.freq === 'prn',
       doses: doses
     };
   }
@@ -226,7 +228,8 @@
 
   // Counts from the start date to asOf: days with any dose noted, days fully noted (scheduled only), each dose's noted times,
   // and the current run of fully noted days. A today that isn't finished yet doesn't end the run. Archived medications, and ones
-  // without a start date, get zeros.
+  // without a start date, get zeros. Each day counts by the version in effect that day, so a change of dose or schedule doesn't
+  // break the run; perDose lists every dose slot any scheduled version had (the latest label and amount win), plus as needed.
   function medAdherence(medication, asOf = localToday()) {
     const med = resolveMedication(medication);
     const endKey = dateKey(asOf);
@@ -257,16 +260,16 @@
       };
     }
 
-    const scheduled = med.freq !== 'prn';
-    const perDose = (scheduled ? (Array.isArray(med.slots) ? med.slots : []) : ['As needed'])
-      .map((label, slot) => ({
-        slot: scheduled ? slot : -1,
-        label: label,
-        amount: Number(med.dose) || 0,
-        unit: med.unit || '',
-        times: [],
-        timesNoted: 0
-      }));
+    const versions = medVersions(med);
+    const scheduledOn = key => (medVersion(med, key) || med).freq !== 'prn';
+    const perDose = [];
+    versions.filter(version => version.freq !== 'prn').forEach(version => version.slots.forEach((label, slot) => {
+      perDose[slot] = { slot: slot, label: label, amount: Number(version.dose) || 0, unit: version.unit || '', times: [], timesNoted: 0 };
+    }));
+    if (versions.some(version => version.freq === 'prn')) {
+      const current = versions[versions.length - 1];
+      perDose.push({ slot: -1, label: 'As needed', amount: Number(current.dose) || 0, unit: current.unit || '', times: [], timesNoted: 0 });
+    }
     let daysWithDosesNoted = 0;
     let daysFullyNoted = 0;
     let daysExpected = 0;
@@ -275,7 +278,7 @@
     while (day <= endKey) {
       const status = medDayStatus(med, day);
       if (status.hasDoseNoted) daysWithDosesNoted += 1;
-      if (scheduled) {
+      if (scheduledOn(day)) {
         daysExpected += 1;
         if (status.complete) {
           daysFullyNoted += 1;
@@ -295,7 +298,7 @@
     // A day with a dose skipped ("Not taking it today") neither ends the run nor counts toward it.
     let currentRun = 0;
     let runDay = endKey;
-    if (scheduled && !medDayStatus(med, endKey).settled) runDay = dayOffset(endKey, -1);
+    if (scheduledOn(endKey) && !medDayStatus(med, endKey).settled) runDay = dayOffset(endKey, -1);
     while (runDay >= startKey && medDayStatus(med, runDay).settled) {
       if (medDayStatus(med, runDay).complete) currentRun += 1;
       runDay = dayOffset(runDay, -1);
@@ -308,7 +311,7 @@
       daysExpected: daysExpected,
       currentRun: currentRun,
       runStartedAt: runStartedAt,
-      notedLabel: scheduled
+      notedLabel: daysExpected
         ? daysWithDosesNoted + ' of ' + daysExpected + ' days noted'
         : daysWithDosesNoted + (daysWithDosesNoted === 1
           ? ' day with an as-needed dose noted'
@@ -365,9 +368,10 @@
     }
     const med = resolveMedication(medId);
     const takenAt = logicDate(at);
-    const validSlot = med && (med.freq === 'prn' ? slot === -1 :
-      Number.isInteger(slot) && slot >= 0 && slot < med.slots.length);
     const day = takenAt && dateKey(takenAt);
+    const version = med && day ? medVersion(med, day) : null;
+    const validSlot = version && (version.freq === 'prn' ? slot === -1 :
+      Number.isInteger(slot) && slot >= 0 && slot < version.slots.length);
     if (!med || !med.active || !validSlot || !day || takenAt > new Date() ||
         (med.startDate && day < dateKey(med.startDate))) {
       window.alert('Check the medication, dose slot, and time before saving.');
@@ -427,9 +431,9 @@
   // "Not taking it today" (or "Not taken" for an earlier day): saves the scheduled dose as skipped, with an optional reason,
   // without saving. Returns the added event, or null.
   function skipDoseEvent(medId, slot, reason = '', at = new Date()) {
-    const med = resolveMedication(medId), day = dateKey(at);
-    if (!medicationTrackingEnabled() || !med || !med.active || med.freq === 'prn' ||
-        !Number.isInteger(slot) || slot < 0 || slot >= med.slots.length ||
+    const med = resolveMedication(medId), day = dateKey(at), version = med && day ? medVersion(med, day) : null;
+    if (!medicationTrackingEnabled() || !med || !med.active || !version || version.freq === 'prn' ||
+        !Number.isInteger(slot) || slot < 0 || slot >= version.slots.length ||
         (med.startDate && day < dateKey(med.startDate)) ||
         medicationEvents(med, day).some(event => Number(event.slot) === slot)) return null;
     if (!S.doses[day]) S.doses[day] = {};
@@ -441,10 +445,11 @@
   }
 
   // The scheduled doses with no note on the days before today, oldest first, going back `days` days. A medication with no
-  // start date is left out, since there's no telling when it began (medAdherence does the same).
+  // start date is left out, since there's no telling when it began (medAdherence does the same). Each day lists the doses
+  // of its own version, and a medication that is as-needed now still lists the days it was scheduled.
   function missedDoses(days) {
     const today = localToday(), reminders = S.profile.companion.reminders || {}, missed = [];
-    activeMedications().filter(med => med.freq !== 'prn' && med.startDate).forEach(med => {
+    activeMedications().filter(med => med.startDate).forEach(med => {
       for (let back = days; back >= 1; back -= 1) {
         const day = dayOffset(today, -back);
         medDayStatus(med, day).doses.filter(dose => !dose.noted && !dose.skipped && !dose.optional).forEach(dose => {

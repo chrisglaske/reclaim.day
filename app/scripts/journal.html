@@ -17,7 +17,7 @@
   }
 
   function journalDoseNoted(key) {
-    return !!S.profile.companion.trackMedications && S.meds.some(med => med.freq !== 'prn' &&
+    return !!S.profile.companion.trackMedications && S.meds.some(med => (medVersion(med, key) || med).freq !== 'prn' &&
       Array.isArray((S.doses[key] || {})[med.id]) &&
       S.doses[key][med.id].some(event => event && !event.skipped && Number(event.slot) >= 0));
   }
@@ -45,10 +45,10 @@
       })),
       ...(S.profile.companion.trackMedications ? Object.entries(S.doses[day] || {})
         .flatMap(([medId, list]) => (Array.isArray(list) ? list : []).filter(event => event && event.at).map((event, index) => {
-          const med = S.meds.find(item => item.id === medId) || {};
+          const med = S.meds.find(item => item.id === medId) || {}, version = (med.id && medVersion(med, day)) || med;
           return {
             id: 'dose-' + medId + '-' + index, medId: medId, index: index, at: event.at, type: 'dose', label: 'Dose', icon: 'pill', tint: 'butter',
-            text: (med.name || 'Medication') + (med.dose ? ' · ' + med.dose + ' ' + med.unit : '') + (event.skipped ? ' · skipped' : ''),
+            text: (version.name || 'Medication') + (version.dose ? ' · ' + version.dose + ' ' + version.unit : '') + (event.skipped ? ' · skipped' : ''),
             detail: event.skipped ? event.reason || '' : Number(event.slot) < 0 ? 'As needed' : ''
           };
         })) : [])

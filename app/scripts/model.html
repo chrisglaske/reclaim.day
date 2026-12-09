@@ -177,7 +177,11 @@
     const day = localToday();
     return activeMedications().filter(med => med.freq !== 'prn' && (!med.startDate || dateKey(med.startDate) <= day));
   }
-  const medTitle = med => med.name + (med.dose ? ' · ' + med.dose + ' ' + med.unit : '');
+  // A medication's name and dose as of a day (today by default), like "Sample · 150 mg".
+  function medTitle(med, day = localToday()) {
+    const version = medVersion(med, day) || med;
+    return version.name + (version.dose ? ' · ' + version.dose + ' ' + version.unit : '');
+  }
   // T('bup') on Tracking: every scheduled dose today, one row per dose slot.
   function trackDoses() {
     const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
@@ -231,10 +235,10 @@
   function dayMeds(k) {
     if (!medicationTrackingEnabled()) return [];
     return activeMedications().filter(med => !med.startDate || dateKey(med.startDate) <= k).map(med => {
-      const st = medDayStatus(med, k), rem = S.profile.companion.reminders || {};
-      return med.freq === 'prn'
-        ? { id: med.id, name: med.name, title: medTitle(med), prn: true, limit: Number(med.dailyLimit) || 0, n: st.noted }
-        : { id: med.id, name: med.name, title: medTitle(med), prn: false, multi: st.doses.length > 1, doses: st.doses.map(d => ({ slot: d.slot, label: d.label, optional: d.optional, noted: d.noted, skipped: d.skipped, reason: d.reason, at: d.at ? tstr(d.at) : '', time: (rem[med.id + ':' + d.slot] || {}).time || '' })) };
+      const st = medDayStatus(med, k), rem = S.profile.companion.reminders || {}, version = medVersion(med, k) || med;
+      return version.freq === 'prn'
+        ? { id: med.id, name: version.name, title: medTitle(med, k), prn: true, limit: Number(med.dailyLimit) || 0, n: st.noted }
+        : { id: med.id, name: version.name, title: medTitle(med, k), prn: false, multi: st.doses.length > 1, doses: st.doses.map(d => ({ slot: d.slot, label: d.label, optional: d.optional, noted: d.noted, skipped: d.skipped, reason: d.reason, at: d.at ? tstr(d.at) : '', time: (rem[med.id + ':' + d.slot] || {}).time || '' })) };
     });
   }
   // The latest note on day k for a medicine's dose slot (-1: as needed), to take back out.

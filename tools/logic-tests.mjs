@@ -28,10 +28,10 @@ const context = vm.createContext({ window: {}, document: {}, requestAnimationFra
 vm.runInContext(`{ const Real = Date; let current = Real.now();
   globalThis.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [current])); } static now() { return current; } };
   globalThis.__clock = at => { current = new Real(at).getTime(); }; }`, context);
-vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights'].map(source).join('\n') + `
+vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
-  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions };`, context);
+  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -640,4 +640,64 @@ test('a good changes list survives load', () => {
   const copy = JSON.parse(JSON.stringify(app.S));
   app.applyState(copy);
   same(app.S.meds[0].changes, changes);
+});
+
+// A once-a-day medication at 150 mg until Feb 1, twice a day at 300 mg from then on; the morning dose noted every day of January.
+const changed = (over = {}) => medication({ dose: 300, startDate: '2026-01-01T09:00:00', changes: [oldVersion()], ...over });
+const januaryNotes = () => Object.fromEntries(Array.from({ length: 31 }, (_, i) => ['2026-01-' + String(i + 1).padStart(2, '0'), { daily: [{ slot: 0, at: '2026-01-' + String(i + 1).padStart(2, '0') + 'T08:00:00' }] }]));
+test('days before a change are judged by the old schedule', () => {
+  setNow('2026-02-10T12:00:00'); start({ meds: [changed()], doses: januaryNotes() });
+  const old = app.medDayStatus(app.S.meds[0], '2026-01-15');
+  assert.equal(old.expected, 1); assert.equal(old.complete, true);
+  assert.equal(app.medDayStatus(app.S.meds[0], '2026-02-02').expected, 2);
+});
+test('a change does not break the run or adherence', () => {
+  setNow('2026-02-04T12:00:00');
+  const doses = januaryNotes();
+  ['01', '02', '03'].forEach(d => { doses['2026-02-' + d] = { daily: [{ slot: 0, at: '2026-02-' + d + 'T08:00:00' }, { slot: 1, at: '2026-02-' + d + 'T20:00:00' }] }; });
+  start({ meds: [changed()], doses });
+  const a = app.medAdherence(app.S.meds[0], '2026-02-03');
+  assert.equal(a.currentRun, 34); assert.equal(a.daysFullyNoted, 34); assert.equal(a.daysExpected, 34);
+  assert.equal(a.runStartedAt, '2026-01-01');
+});
+test('catch-up after a change lists only that day\'s doses', () => {
+  setNow('2026-02-10T12:00:00');
+  const doses = januaryNotes(); delete doses['2026-01-20'];
+  start({ meds: [changed()], doses });
+  const missed = app.missedDoses(30).filter(m => m.day === '2026-01-20');
+  same(missed.map(m => [m.slot, m.label]), [[0, 'Morning']]);
+});
+test('a note outside its day\'s version is kept but not counted', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 1, at: '2026-01-10T20:00:00' }] } } });
+  assert.equal(app.S.doses['2026-01-10'].daily.length, 1);
+  let st = app.medDayStatus(app.S.meds[0], '2026-01-10');
+  assert.equal(st.noted, 0); assert.equal(st.expected, 1);
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 0, at: '2026-01-10T08:00:00' }, { slot: 1, at: '2026-01-10T20:00:00' }] } } });
+  st = app.medDayStatus(app.S.meds[0], '2026-01-10');
+  assert.equal(st.noted, 1);
+});
+test('scheduled to as-needed: past days still expected, later days not', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [medication({ freq: 'prn', slots: [], dose: 5, changes: [oldVersion({ freq: 2, slots: ['Morning', 'Evening'], dose: 10 })] })], doses: {} });
+  const m = app.S.meds[0];
+  assert.equal(app.medDayStatus(m, '2026-01-15').expected, 2);
+  assert.equal(app.medDayStatus(m, '2026-02-02').expected, 0);
+  assert.equal(app.medDayStatus(m, '2026-02-02').prn, true);
+  assert.equal(app.medAdherence(m, '2026-02-10').daysExpected, 31);
+});
+test('a past day\'s title shows that day\'s dose', () => {
+  setNow('2026-02-10T12:00:00'); start({ meds: [changed({ name: 'Sample' })] });
+  const m = app.S.meds[0];
+  assert.equal(app.medTitle(m, '2026-01-10'), 'Sample · 150 mg');
+  assert.equal(app.medTitle(m, '2026-02-10'), 'Sample · 300 mg');
+  assert.equal(app.medTitle(m), 'Sample · 300 mg');
+});
+test('the Journal shows the dose of the day it lists', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 0, at: '2026-01-10T08:00:00' }] } } });
+  assert.equal(app.journalDayEvents('2026-01-10')[0].text, 'Sample · 150 mg');
+  assert.equal(app.dayMeds('2026-01-10')[0].title, 'Sample · 150 mg');
+  assert.equal(app.dayMeds('2026-02-10')[0].title, 'Sample · 300 mg');
+  assert.equal(app.journalDoseNoted('2026-01-10'), true);
 });
