@@ -67,6 +67,8 @@
     const versions = [];
     let from = dateKey(med.startDate);
     (Array.isArray(med.changes) ? med.changes : []).forEach(change => {
+      // A start day that lands on or after its own until (another time zone shifted it, or the data was edited) never starts later than the day before.
+      if (from >= change.until) from = dayOffset(change.until, -1);
       versions.push({ name: change.name, catalogId: change.catalogId, dose: change.dose, unit: change.unit, freq: change.freq,
         slots: change.slots.slice(), from: from, until: change.until });
       from = change.until;

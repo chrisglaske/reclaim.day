@@ -657,9 +657,17 @@ test('a change saved in one time zone keeps its history when opened in another',
     assert.equal(app.medVersion(m, '2026-11-05').dose, 10);
     assert.equal(app.medVersion(m, '2026-11-01').dose, 150);
     same(app.medVersions(m).map(v => [v.dose, v.until]), [[150, '2026-11-02'], [10, '']]);
+    assert.equal(app.medVersions(m)[0].from, '2026-11-01');   // the start day is Nov 2 in Tokyo; the first version still ends after it starts
+    assert.equal(app.medVersions(m)[0].until, '2026-11-02');
   } finally {
     if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
   }
+});
+test('a first version that ends before the start day still starts before it ends', () => {
+  const m = medication({ startDate: '2026-03-10T12:00:00', changes: [oldVersion({ until: '2026-03-05' })] });
+  assert.equal(app.medVersions(m)[0].from, '2026-03-04');
+  assert.equal(app.medVersions(m)[0].until, '2026-03-05');
+  assert.equal(app.medVersions(m)[1].from, '2026-03-05');
 });
 
 // A once-a-day medication at 150 mg until Feb 1, twice a day at 300 mg from then on; the morning dose noted every day of January.
