@@ -75,7 +75,7 @@ function setMeds(){const ms=medsList(),arc=archivedMeds(),del=deletedMeds();
 }
 function medForm(){const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2],today=localToday();
   const ch=mchgOn();if(ch)d.start=d.start0;
-  const sd=`<div><label class="lbl" for="mds">Schedule starts</label><input type="date" class="field" id="mds" data-md="start" value="${d.start}" style="max-width:240px" ${ch?'disabled':''} aria-describedby="mdsh"><p class="help" id="mdsh" style="margin-top:6px" ${ch?'':'hidden'}>Change the start date on its own.</p></div>`;
+  const sd=`<div><label class="lbl" for="mds">Schedule starts</label><input type="date" class="field" id="mds" data-md="start" value="${d.start}" style="max-width:240px" ${ch?'disabled aria-describedby="mdsh"':''}><p class="help" id="mdsh" style="margin-top:6px" ${ch?'':'hidden'}>Change the start date on its own.</p></div>`;
   return `<div class="fsec" style="border:0"><div><label class="lbl" for="mn">Name</label><input class="field" id="mn" data-md="name" maxlength="40" value="${esc(d.name)}" placeholder="${d.id?'e.g. Naltrexone':'Type a name, or pick one below'}" autocomplete="off" list="medcat">${medSuggest()}
       ${d.id?'':`<div class="chips" style="margin-top:10px">${CATALOG.filter(c=>!medsList().some(m=>m.name===c)).map(c=>`<button class="chip sm ${d.name===c?'on':''}" data-act="mcat:${esc(c)}">${esc(c)}</button>`).join('')}</div>`}</div>
     <div><label class="lbl" for="md">Dose from your label</label><div class="dose2"><input class="field" id="md" data-md="dose" inputmode="decimal" value="${esc(d.dose)}" placeholder="e.g. 150"><select class="field" data-md="unit" aria-label="Unit">${MED_UNITS.map(u=>`<option ${u===d.unit?'selected':''}>${u}</option>`).join('')}</select></div></div></div>
@@ -107,7 +107,7 @@ const mcbkHTML=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];
   return n&&d.changeWhen==='past'&&d.changeFrom&&d.changeFrom<localToday()?`<div class="chips"><button class="chip ${d.changeBackfill?'on':''}" aria-pressed="${!!d.changeBackfill}" data-act="mcback">${ck()}Mark the new doses from ${sdate(d.changeFrom)} to yesterday as taken</button></div>`:'';};
 /* typing a name or dose shows, hides or rewords the question, and locks the start date while it shows */
 const mchgSync=()=>{const c=$('#mchg');if(!c||!V.md)return;const on=mchgOn();if(on)V.md.start=V.md.start0;c.outerHTML=mchgHTML();
-  const s=$('#mds');if(s){s.disabled=on;if(on)s.value=V.md.start;}const h=$('#mdsh');if(h)h.hidden=!on;};
+  const s=$('#mds');if(s){s.disabled=on;if(on){s.value=V.md.start;s.setAttribute('aria-describedby','mdsh');}else s.removeAttribute('aria-describedby');}const h=$('#mdsh');if(h)h.hidden=!on;};
 /* each dose: a name you can change (live "Dose times (rename if you like)") and an optional time; Settings and setup */
 const dtCell=(d,i)=>{const m=esc(d.name||'Medication');return `<div class="dtime"><input class="field" data-md="slots.${i}" maxlength="20" value="${esc(d.slots[i]||'')}" placeholder="${MED_SLOT_LABELS[i]}" aria-label="${m}, name of dose ${i+1}" autocomplete="off"><input type="time" class="field" ${i?'':'id="mdt0"'} data-md="times.${i}" value="${d.times[i]||''}" aria-label="${m}, time of dose ${i+1}"></div>`;};
 const doseTimes=(d,n,sd)=>{const h=`<p class="help" style="margin-top:${n===1?'-4px':'8px'}">Rename a dose if you like. Reminders show a time in the app. They don’t send notifications.</p>`;
