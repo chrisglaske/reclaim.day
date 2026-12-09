@@ -85,17 +85,16 @@ function medForm(){const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2],today=localToda
     ${mbackHTML()}</div>
   ${n?`<div class="fsec"><span class="lbl">Pill count ${OPT}</span><div class="ffl"><div><label class="lbl sm" for="mpl">Pills left now</label><input class="field" id="mpl" type="number" min="0" step="any" inputmode="decimal" data-md="left" value="${esc(d.left)}"></div><div><label class="lbl sm" for="mppd">Pills per dose</label><input class="field" id="mppd" type="number" min="0.5" step="any" inputmode="decimal" data-md="perDose" value="${esc(d.perDose)}"></div></div>
     <p class="help" style="margin-top:-4px">Reclaim counts down as you note doses and says when about a week is left, as an estimate. Clear the first box to turn it off.</p></div>`:''}
-  <div class="fsec"><label class="lbl" for="mw">Why this helps ${OPT}</label><textarea id="mw" data-md="why" maxlength="500" style="min-height:80px" placeholder="A note for yourself">${esc(d.why)}</textarea></div>
-  ${mchgHTML()}`;}
-/* "This change is…": asked when a medication with dose notes gets a new name, dose, unit or how often */
+  <div class="fsec"><label class="lbl" for="mw">Why this helps ${OPT}</label><textarea id="mw" data-md="why" maxlength="500" style="min-height:80px" placeholder="A note for yourself">${esc(d.why)}</textarea></div>`;}
+/* "This change is…": asked on its own step, after Save, when a medication with dose notes gets a new name, dose, unit or how often */
 const mdOut=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];return Object.assign({},d,{freq:n||'prn'});};
 const mchgMed=()=>V.md&&V.md.id?S.meds.find(x=>x.id===V.md.id):null;
 const mchgOn=()=>!!mchgMed()&&medChangeAsked(mdOut());
-const mchgKind=()=>V.md.change||medChangeDefault(mdOut());
+const mchgKind=()=>V.md.change;
 const mchgHTML=()=>{const d=V.md,m=mchgMed();if(!mchgOn())return '<span id="mchg" hidden></span>';
   const k=mchgKind(),today=localToday(),vs=medVersions(m),cur=vs.at(-1),was=cur.from===today?vs.at(-2):cur,early=medChangeEarliest(m);
   const opt=(v,t,s,more='')=>`<label class="cbx"><input type="radio" name="mchg" value="${v}" data-mc="change" ${k===v?'checked':''}><span><b>${t}</b><small>${s}</small></span></label>${more}`;
-  return `<fieldset class="fsec mchg" id="mchg"><legend class="lbl">This change is…</legend>
+  return `<fieldset class="fsec mchg" id="mchg"><legend class="vh">This change is…</legend>
     ${opt('dose','A new dose or schedule',was?`Same medication. Earlier days keep ${mverText(was)}, so they aren’t counted as missed.`:'Same medication, from today.',
       early&&early<today?`<div class="mcwhen" id="mcwhen" ${k==='dose'?'':'hidden'}><div><label class="lbl sm" for="mcfw">Starting</label><select class="field" id="mcfw" data-mc="when"><option value="today">Today</option><option value="past" ${d.changeWhen==='past'?'selected':''}>An earlier day</option></select></div><div id="mcpast">${mcpastHTML()}</div></div>`:'')}
     ${opt('fix','Fixing a mistake','Your past doses will show the new details too.')}
@@ -105,8 +104,15 @@ const mcpastHTML=()=>{const d=V.md,m=mchgMed();if(!m||d.changeWhen!=='past')retu
   return `<div><label class="lbl sm" for="mcfd">First day of the new dose</label><input type="date" class="field" id="mcfd" data-mc="from" min="${medChangeEarliest(m)}" max="${localToday()}" value="${d.changeFrom}"></div><div id="mcbk">${mcbkHTML()}</div>`;};
 const mcbkHTML=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];
   return n&&d.changeWhen==='past'&&d.changeFrom&&d.changeFrom<localToday()?`<div class="chips"><button class="chip ${d.changeBackfill?'on':''}" aria-pressed="${!!d.changeBackfill}" data-act="mcback">${ck()}Mark the new doses from ${sdate(d.changeFrom)} to yesterday as taken</button></div>`:'';};
-/* typing a name or dose shows, hides or rewords the question, and locks the start date while it shows */
-const mchgSync=()=>{const c=$('#mchg');if(!c||!V.md)return;const on=mchgOn();if(on)V.md.start=V.md.start0;c.outerHTML=mchgHTML();
+/* the step: nothing picked when it opens from the edit sheet, so Save waits for an answer */
+const mchgSheet=()=>{const k=mchgKind();return `<div class="grab"></div><h3>What kind of change is this?</h3>${mchgHTML()}
+  <div class="sfoot2 mcfoot"><button class="btn ghost" data-act="sclose">Back</button><button class="btn primary" data-act="mcsv" ${k?'':'disabled aria-describedby="mchgh"'}>Save medication</button><p class="help" id="mchgh" ${k?'hidden':''}>Choose one to save.</p></div>`;};
+/* Back, X, Escape and the backdrop return to the edit sheet with the draft as typed */
+const mchgOpen=()=>{V.md.change='';openSheet(mchgSheet());
+  V.sheetBack=()=>{const h=V.md&&medSheet(V.md.id,true);if(!h){closeSheet();return;}openSheet(h);$('#sheet.open [data-act="msv"]')?.focus();};
+  const h=$('#sheett');if(h){h.tabIndex=-1;h.focus();}};
+/* typing a name or dose locks the start date while the edit needs the answer */
+const mchgSync=()=>{if(!V.md||!$('#medf'))return;const on=mchgOn();if(on)V.md.start=V.md.start0;
   const s=$('#mds');if(s){s.disabled=on;if(on){s.value=V.md.start;s.setAttribute('aria-describedby','mdsh');}else s.removeAttribute('aria-describedby');}const h=$('#mdsh');if(h)h.hidden=!on;};
 /* each dose: a name you can change (live "Dose times (rename if you like)") and an optional time; Settings and setup */
 const dtCell=(d,i)=>{const m=esc(d.name||'Medication');return `<div class="dtime"><input class="field" data-md="slots.${i}" maxlength="20" value="${esc(d.slots[i]||'')}" placeholder="${MED_SLOT_LABELS[i]}" aria-label="${m}, name of dose ${i+1}" autocomplete="off"><input type="time" class="field" ${i?'':'id="mdt0"'} data-md="times.${i}" value="${d.times[i]||''}" aria-label="${m}, time of dose ${i+1}"></div>`;};
@@ -118,11 +124,16 @@ const mbackHTML=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];
   return shouldOfferMedicationBackfill({id:d.id,freq:n||'prn',start:d.start})?`<div class="chips" id="mbk"><button class="chip ${d.backfill?'on':''}" aria-pressed="${d.backfill}" data-act="mback">${ck()}Mark doses from ${sdate(d.start)} to yesterday as taken</button></div>`:'<span id="mbk" hidden></span>';};
 const mdraft=m=>m?{id:m.id,name:m.name,dose:m.dose?String(m.dose):'',unit:m.unit,freq:fkey(m.freq),slots:m.slots.slice(),times:medicationReminderTimes(m),limit:m.dailyLimit?String(m.dailyLimit):'',left:m.supply?String(supplyLeft(m)):'',perDose:m.supply?String(m.supply.perDose):'1',start:dateKey(m.startDate)||localToday(),start0:dateKey(m.startDate)||localToday(),why:m.whyThisHelps||'',backfill:false,change:'',changeWhen:'today',changeFrom:'',changeBackfill:false}
     :{id:'',name:'',dose:'',unit:'mg',freq:'once',slots:[],times:['09:00'],limit:'',left:'',perDose:'1',start:localToday(),why:'',backfill:false};
-function medSheet(id){const m=id==='new'?null:S.meds.find(x=>x.id===id);if(id!=='new'&&!m)return '';
-  V.md=mdraft(m);
+function medSheet(id,keep){const m=id==='new'?null:S.meds.find(x=>x.id===id);if(id!=='new'&&!m)return '';
+  if(!keep||!V.md)V.md=mdraft(m);
   return `<div class="grab"></div><h3>${m?'Edit medication':'Add medication'}</h3><p class="muted" style="margin:0">Follow the directions given to you by your prescriber.</p>
   <div id="medf">${medForm()}</div>
   <div class="sfoot2"><button class="btn ghost" data-act="sclose">Cancel</button><button class="btn primary" data-act="msv">Save medication</button></div>`;}
+/* saves the draft (with the step's answer when the edit needs one); returns the error, if any */
+const medSave=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2],snap=medicationSnapshot(),ch=mchgOn(),k=ch?mchgKind():'',
+    err=saveMedication(Object.assign(mdOut(),ch?{change:k,changeFrom:k==='dose'&&d.changeWhen==='past'?d.changeFrom||'none':'',changeBackfill:!!d.changeBackfill}:{}));
+  if(err){restoreMedicationSnapshot(snap);toast(err);return err;}
+  closeSheet();V.md=null;medsDone(snap,ch?'Medication updated':d.id?'Medication saved':d.backfill&&n?'Medication added. Earlier doses marked taken':'Medication added',null,1);return '';};
 /* the field to focus for a save error */
 const MERRF={'Add a name for this medication':'#mn','Keep the name to 40 characters.':'#mn','Enter the dose as a number, like 150.':'#md','Enter a daily limit of 1 or more, or leave it blank.':'#mdl','Choose the day the schedule starts.':'#mds','Choose a start before this medication’s first change.':'#mds','Some doses are noted before that day.':'#mds','Enter the pills left as a number, or leave it blank.':'#mpl','Enter the pills per dose as a number, like 1.':'#mppd'};
 const merrf=e=>MERRF[e]||(e.startsWith('Choose a day after')?'#mcfd':'');
@@ -286,10 +297,13 @@ Object.assign(ACT,{
   mcat:(b,e,x)=>{const c=medicationCatalogMatch(x);c?mcatFill(c):V.md.name=x;medRedraw();},
   mfreq:(b,e,x)=>{const d=V.md;if(!d)return;const n=FREQ.find(f=>f[0]===x)[2];d.freq=x;d.slots=d.slots.slice(0,n);d.times=Array.from({length:n},(_,i)=>d.times[i]||['09:00','14:00','18:00','21:00'][i]);medRedraw();},
   mback:(b)=>{V.md.backfill=!V.md.backfill;b.classList.toggle('on',V.md.backfill);b.setAttribute('aria-pressed',V.md.backfill);},
-  msv:()=>{const d=V.md;if(!d)return;const n=FREQ.find(f=>f[0]===d.freq)[2],snap=medicationSnapshot(),ch=mchgOn(),k=ch?mchgKind():'',
-      err=saveMedication(Object.assign(mdOut(),ch?{change:k,changeFrom:k==='dose'&&d.changeWhen==='past'?d.changeFrom||'none':'',changeBackfill:!!d.changeBackfill}:{}));
-    if(err){restoreMedicationSnapshot(snap);toast(err);$(merrf(err))?.focus();return;}
-    closeSheet();V.md=null;medsDone(snap,ch?'Medication updated':d.id?'Medication saved':d.backfill&&n?'Medication added. Earlier doses marked taken':'Medication added',null,1);},
+  /* an edit that needs the answer is checked first, then asks on the step; any other edit saves straight away */
+  msv:()=>{const d=V.md;if(!d)return;
+    if(mchgOn()){const err=medicationDraftError(mdOut());if(err){toast(err);const f=merrf(err);if(f)$(f)?.focus();return;}mchgOpen();return;}
+    const err=medSave(),f=err&&merrf(err);if(f)$(f)?.focus();},
+  /* Save on the step: a change-day error stays on the step, anything else goes back to the edit sheet */
+  mcsv:()=>{if(!V.md||!V.md.change)return;const err=medSave();if(!err)return;const f=merrf(err);
+    if(f&&$('#sheet.open '+f)){$(f).focus();return;}dismissSheet();if(f)$(f)?.focus();},
   mcback:(b)=>{const d=V.md;if(!d)return;d.changeBackfill=!d.changeBackfill;b.classList.toggle('on',d.changeBackfill);b.setAttribute('aria-pressed',d.changeBackfill);},
   /* a medication's history: its versions, newest first, with Undo last change */
   mhist:(b,e,x)=>{const h=mhistSheet(x);if(!h){toast('This medication is no longer available.');return;}openSheet(h);},
@@ -374,7 +388,7 @@ app.addEventListener('input',e=>{const t=e.target;
 app.addEventListener('change',e=>{const t=e.target;if(t.id==='ercb'){$('#erok').disabled=!t.checked;return;}
   /* "This change is…": the answer, and the first day of a new dose */
   if(t.dataset.mc&&V.md){const d=V.md,k=t.dataset.mc;
-    if(k==='change'){d.change=t.value;const w=$('#mcwhen');if(w)w.hidden=t.value!=='dose';}
+    if(k==='change'){d.change=t.value;const w=$('#mcwhen');if(w)w.hidden=t.value!=='dose';const s=$('#sheet.open [data-act="mcsv"]');if(s){s.disabled=false;s.removeAttribute('aria-describedby');}const h=$('#mchgh');if(h)h.hidden=true;}
     if(k==='when'){d.changeWhen=t.value;const m=mchgMed();if(t.value==='past'&&!d.changeFrom&&m){const y=dayOffset(localToday(),-1),a=medChangeEarliest(m);d.changeFrom=a>y?a:y;}const p=$('#mcpast');if(p)p.innerHTML=mcpastHTML();}
     if(k==='from'){d.changeFrom=t.value;const c=$('#mcbk');if(c)c.innerHTML=mcbkHTML();}
     return;}
