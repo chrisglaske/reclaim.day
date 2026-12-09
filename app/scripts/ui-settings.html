@@ -33,6 +33,13 @@ const tm=t=>{const [h,m]=t.split(':').map(Number);return new Date(2000,0,1,h,m).
 const medTimes=m=>m.slots.map((s,i)=>((S.profile.companion.reminders||{})[m.id+':'+i]||{}).time).filter(Boolean).map(tm);
 const medSub=m=>m.freq==='prn'?`As needed${m.dailyLimit?' · personal limit '+m.dailyLimit:''}`:`${m.freq===1?'Daily':m.freq+' times a day'}${medTimes(m).length?' · '+medTimes(m).join(', '):''}`;
 const medName=m=>`${esc(m.name)}${m.dose?' · '+esc(m.dose+' '+m.unit):''}`;
+const medNamePlain=m=>`${esc(m.name)}${m.dose?' '+esc(m.dose+' '+m.unit):''}`;
+/* a version of a medication in words: "150 mg once a day" */
+const MOFTEN={1:'once a day',2:'twice a day',3:'3 times a day',4:'4 times a day',prn:'as needed'};
+const mverText=(v,sep=' ')=>`${v.dose?esc(v.dose+' '+v.unit)+sep:''}${MOFTEN[v.freq]||''}`;
+/* under a changed medication's row: when its current dose or schedule began, and what it was before */
+const mchgLine=m=>{const vs=medVersions(m);if(vs.length<2)return '';
+  return `<small class="mchgl">Changed ${sdate(vs.at(-1).from)} · was ${mverText(vs.at(-2))}</small>`;};
 const IDB={foc:['Daily focus ideas','e.g. Stretch for five minutes','No focus ideas saved yet. Add a few that feel supportive to you.','daily focus idea'],cope:['Coping toolkit','e.g. Splash cold water on your face','Your toolkit is empty for now.','coping idea']};
 const ideaBlock=k=>`<div class="frow" id="ib-${k}"><span class="lbl">${IDB[k][0]}</span><div class="chips xchips">${IDEAS[k]().map((x,i)=>`<span class="chip">${esc(x)}<button class="x" data-act="idrm:${k}:${i}" aria-label="Remove ${IDB[k][3]}: ${esc(x)}">${I('x')}</button></span>`).join('')||`<span class="muted" style="font-size:14px">${IDB[k][2]}</span>`}</div>
   <div class="addrow"><input class="field" id="ia-${k}" placeholder="${IDB[k][1]}" maxlength="80" aria-label="New ${IDB[k][3]}"><button class="btn" data-act="idadd:${k}">${I('plus')}Add</button></div></div>`;
@@ -60,14 +67,15 @@ const OPT='<span class="muted" style="font-weight:500">· optional</span>';
 const fkey=n=>n==='prn'?'prn':FREQ.find(f=>f[2]===n)[0];
 function setMeds(){const ms=medsList(),arc=archivedMeds(),del=deletedMeds();
   return `<div class="frow"><div class="inl"><div><b>Track medication</b><p class="help">Doses show on Today and Tracking.</p></div><button class="tgl" role="switch" aria-checked="${medicationTrackingEnabled()}" aria-label="Track medication" data-act="mtrack"></button></div></div>
-  ${medicationTrackingEnabled()?`<div>${ms.map(m=>`<div class="mrow"><span class="itile ${m.freq==='prn'?'sky':'peach'}">${I('pill')}</span><div><b>${medName(m)}</b><small>${medSub(m)}</small></div><button class="btn sm" data-act="medit:${esc(m.id)}" aria-label="Edit ${esc(m.name)}">Edit</button>${medicationHasDoses(m.id)?`<button class="btn sm ghost" data-act="march:${esc(m.id)}" aria-label="Archive ${esc(m.name)}">Archive</button>`:`<button class="btn sm ghost" data-act="mrm:${esc(m.id)}" aria-label="Remove ${esc(m.name)}" title="Remove">${I('x')}</button>`}</div>`).join('')||'<div class="empty">No medications added.</div>'}</div>
+  ${medicationTrackingEnabled()?`<div>${ms.map(m=>`<div class="mrow"><span class="itile ${m.freq==='prn'?'sky':'peach'}">${I('pill')}</span><div><b>${medName(m)}</b><small>${medSub(m)}</small>${mchgLine(m)}</div><button class="btn sm" data-act="medit:${esc(m.id)}" aria-label="Edit ${esc(m.name)}">Edit</button>${m.changes&&m.changes.length?`<button class="btn sm ghost" data-act="mhist:${esc(m.id)}" aria-label="History of ${esc(m.name)}">History</button>`:''}${medicationHasDoses(m.id)?`<button class="btn sm ghost" data-act="march:${esc(m.id)}" aria-label="Archive ${esc(m.name)}">Archive</button>`:`<button class="btn sm ghost" data-act="mrm:${esc(m.id)}" aria-label="Remove ${esc(m.name)}" title="Remove">${I('x')}</button>`}</div>`).join('')||'<div class="empty">No medications added.</div>'}</div>
     <button class="btn sm primary" data-act="medit:new" style="margin-top:12px">${I('plus')}Add medication</button>
-    ${arc.length?`<details class="acc" style="margin-top:14px"><summary>Archived medications (history retained) ${I('chev')}</summary>${arc.map(m=>`<div class="mrow"><span class="itile" style="background:var(--soft)">${I('pill')}</span><div><b>${medName(m)}</b><small>Archived · history kept</small></div><button class="btn sm" data-act="mrest:${esc(m.id)}" aria-label="Restore ${esc(m.name)}">Restore</button><button class="btn sm ghost" data-act="mdel:${esc(m.id)}" aria-label="Delete ${esc(m.name)}">Delete</button></div>`).join('')}</details>`:''}
+    ${arc.length?`<details class="acc" style="margin-top:14px"><summary>Archived medications (history retained) ${I('chev')}</summary>${arc.map(m=>`<div class="mrow"><span class="itile" style="background:var(--soft)">${I('pill')}</span><div><b>${medName(m)}</b><small>Archived · history kept</small></div>${medJoinTargets(m.id).map(t=>`<button class="btn sm" data-act="mjoin:${esc(m.id)}:${esc(t.id)}" aria-label="Join ${medNamePlain(m)} with ${medNamePlain(t)}">Join with ${medNamePlain(t)}</button>`).join('')}<button class="btn sm" data-act="mrest:${esc(m.id)}" aria-label="Restore ${esc(m.name)}">Restore</button><button class="btn sm ghost" data-act="mdel:${esc(m.id)}" aria-label="Delete ${esc(m.name)}">Delete</button></div>`).join('')}</details>`:''}
     ${del.length?`<details class="acc" style="margin-top:14px"><summary>Deleted medications ${I('chev')}</summary><p class="help" style="margin:8px 0">Hidden everywhere, including your appointment summary. Restore one to bring it back to Archived.</p>${del.map(m=>`<div class="mrow"><span class="itile" style="background:var(--soft)">${I('pill')}</span><div><b>${medName(m)}</b><small>Deleted ${esc(insightsDateLabel(dateKey(m.deletedAt)))}</small></div><button class="btn sm" data-act="mundel:${esc(m.id)}" aria-label="Restore ${esc(m.name)}">Restore</button><button class="btn sm ghost" data-act="mpurge:${esc(m.id)}" aria-label="Delete ${esc(m.name)} forever">Delete forever</button></div>`).join('')}</details>`:''}`
   :`<p class="muted" style="margin:0 0 6px;font-size:14px">Not tracking right now. Turn it on whenever you like; your history stays saved.</p>`}`;
 }
 function medForm(){const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2],today=localToday();
-  const sd=`<div><label class="lbl" for="mds">Schedule starts</label><input type="date" class="field" id="mds" data-md="start" value="${d.start}" style="max-width:240px"></div>`;
+  const ch=mchgOn();if(ch)d.start=d.start0;
+  const sd=`<div><label class="lbl" for="mds">Schedule starts</label><input type="date" class="field" id="mds" data-md="start" value="${d.start}" style="max-width:240px" ${ch?'disabled':''} aria-describedby="mdsh"><p class="help" id="mdsh" style="margin-top:6px" ${ch?'':'hidden'}>Change the start date on its own.</p></div>`;
   return `<div class="fsec" style="border:0"><div><label class="lbl" for="mn">Name</label><input class="field" id="mn" data-md="name" maxlength="40" value="${esc(d.name)}" placeholder="${d.id?'e.g. Naltrexone':'Type a name, or pick one below'}" autocomplete="off" list="medcat">${medSuggest()}
       ${d.id?'':`<div class="chips" style="margin-top:10px">${CATALOG.filter(c=>!medsList().some(m=>m.name===c)).map(c=>`<button class="chip sm ${d.name===c?'on':''}" data-act="mcat:${esc(c)}">${esc(c)}</button>`).join('')}</div>`}</div>
     <div><label class="lbl" for="md">Dose from your label</label><div class="dose2"><input class="field" id="md" data-md="dose" inputmode="decimal" value="${esc(d.dose)}" placeholder="e.g. 150"><select class="field" data-md="unit" aria-label="Unit">${MED_UNITS.map(u=>`<option ${u===d.unit?'selected':''}>${u}</option>`).join('')}</select></div></div></div>
@@ -77,7 +85,29 @@ function medForm(){const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2],today=localToda
     ${mbackHTML()}</div>
   ${n?`<div class="fsec"><span class="lbl">Pill count ${OPT}</span><div class="ffl"><div><label class="lbl sm" for="mpl">Pills left now</label><input class="field" id="mpl" type="number" min="0" step="any" inputmode="decimal" data-md="left" value="${esc(d.left)}"></div><div><label class="lbl sm" for="mppd">Pills per dose</label><input class="field" id="mppd" type="number" min="0.5" step="any" inputmode="decimal" data-md="perDose" value="${esc(d.perDose)}"></div></div>
     <p class="help" style="margin-top:-4px">Reclaim counts down as you note doses and says when about a week is left, as an estimate. Clear the first box to turn it off.</p></div>`:''}
-  <div class="fsec"><label class="lbl" for="mw">Why this helps ${OPT}</label><textarea id="mw" data-md="why" maxlength="500" style="min-height:80px" placeholder="A note for yourself">${esc(d.why)}</textarea></div>`;}
+  <div class="fsec"><label class="lbl" for="mw">Why this helps ${OPT}</label><textarea id="mw" data-md="why" maxlength="500" style="min-height:80px" placeholder="A note for yourself">${esc(d.why)}</textarea></div>
+  ${mchgHTML()}`;}
+/* "This change is…": asked when a medication with dose notes gets a new name, dose, unit or how often */
+const mdOut=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];return Object.assign({},d,{freq:n||'prn'});};
+const mchgMed=()=>V.md&&V.md.id?S.meds.find(x=>x.id===V.md.id):null;
+const mchgOn=()=>!!mchgMed()&&medChangeAsked(mdOut());
+const mchgKind=()=>V.md.change||medChangeDefault(mdOut());
+const mchgHTML=()=>{const d=V.md,m=mchgMed();if(!mchgOn())return '<span id="mchg" hidden></span>';
+  const k=mchgKind(),today=localToday(),vs=medVersions(m),cur=vs.at(-1),was=cur.from===today?vs.at(-2):cur,early=medChangeEarliest(m);
+  const opt=(v,t,s,more='')=>`<label class="cbx"><input type="radio" name="mchg" value="${v}" data-mc="change" ${k===v?'checked':''}><span><b>${t}</b><small>${s}</small></span></label>${more}`;
+  return `<fieldset class="fsec mchg" id="mchg"><legend class="lbl">This change is…</legend>
+    ${opt('dose','A new dose or schedule',was?`Same medication. Earlier days keep ${mverText(was)}, so they aren’t counted as missed.`:'Same medication, from today.',
+      early&&early<today?`<div class="mcwhen" id="mcwhen" ${k==='dose'?'':'hidden'}><div><label class="lbl sm" for="mcfw">Starting</label><select class="field" id="mcfw" data-mc="when"><option value="today">Today</option><option value="past" ${d.changeWhen==='past'?'selected':''}>An earlier day</option></select></div><div id="mcpast">${mcpastHTML()}</div></div>`:'')}
+    ${opt('fix','Fixing a mistake','Your past doses will show the new details too.')}
+    ${opt('other','A different medication',`${medNamePlain(m)} moves to Archived with its history.`)}</fieldset>`;};
+/* an earlier first day for the new dose, from the day after the current one began up to today */
+const mcpastHTML=()=>{const d=V.md,m=mchgMed();if(!m||d.changeWhen!=='past')return '';
+  return `<div><label class="lbl sm" for="mcfd">First day of the new dose</label><input type="date" class="field" id="mcfd" data-mc="from" min="${medChangeEarliest(m)}" max="${localToday()}" value="${d.changeFrom}"></div><div id="mcbk">${mcbkHTML()}</div>`;};
+const mcbkHTML=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];
+  return n&&d.changeWhen==='past'&&d.changeFrom&&d.changeFrom<localToday()?`<div class="chips"><button class="chip ${d.changeBackfill?'on':''}" aria-pressed="${!!d.changeBackfill}" data-act="mcback">${ck()}Mark the new doses from ${sdate(d.changeFrom)} to yesterday as taken</button></div>`:'';};
+/* typing a name or dose shows, hides or rewords the question, and locks the start date while it shows */
+const mchgSync=()=>{const c=$('#mchg');if(!c||!V.md)return;const on=mchgOn();if(on)V.md.start=V.md.start0;c.outerHTML=mchgHTML();
+  const s=$('#mds');if(s){s.disabled=on;if(on)s.value=V.md.start;}const h=$('#mdsh');if(h)h.hidden=!on;};
 /* each dose: a name you can change (live "Dose times (rename if you like)") and an optional time; Settings and setup */
 const dtCell=(d,i)=>{const m=esc(d.name||'Medication');return `<div class="dtime"><input class="field" data-md="slots.${i}" maxlength="20" value="${esc(d.slots[i]||'')}" placeholder="${MED_SLOT_LABELS[i]}" aria-label="${m}, name of dose ${i+1}" autocomplete="off"><input type="time" class="field" ${i?'':'id="mdt0"'} data-md="times.${i}" value="${d.times[i]||''}" aria-label="${m}, time of dose ${i+1}"></div>`;};
 const doseTimes=(d,n,sd)=>{const h=`<p class="help" style="margin-top:${n===1?'-4px':'8px'}">Rename a dose if you like. Reminders show a time in the app. They don’t send notifications.</p>`;
@@ -86,7 +116,7 @@ const doseTimes=(d,n,sd)=>{const h=`<p class="help" style="margin-top:${n===1?'-
 /* the backfill offer: a new schedule that started before today can mark the doses up to yesterday as taken */
 const mbackHTML=()=>{const d=V.md,n=FREQ.find(f=>f[0]===d.freq)[2];
   return shouldOfferMedicationBackfill({id:d.id,freq:n||'prn',start:d.start})?`<div class="chips" id="mbk"><button class="chip ${d.backfill?'on':''}" aria-pressed="${d.backfill}" data-act="mback">${ck()}Mark doses from ${sdate(d.start)} to yesterday as taken</button></div>`:'<span id="mbk" hidden></span>';};
-const mdraft=m=>m?{id:m.id,name:m.name,dose:m.dose?String(m.dose):'',unit:m.unit,freq:fkey(m.freq),slots:m.slots.slice(),times:medicationReminderTimes(m),limit:m.dailyLimit?String(m.dailyLimit):'',left:m.supply?String(supplyLeft(m)):'',perDose:m.supply?String(m.supply.perDose):'1',start:dateKey(m.startDate)||localToday(),why:m.whyThisHelps||'',backfill:false}
+const mdraft=m=>m?{id:m.id,name:m.name,dose:m.dose?String(m.dose):'',unit:m.unit,freq:fkey(m.freq),slots:m.slots.slice(),times:medicationReminderTimes(m),limit:m.dailyLimit?String(m.dailyLimit):'',left:m.supply?String(supplyLeft(m)):'',perDose:m.supply?String(m.supply.perDose):'1',start:dateKey(m.startDate)||localToday(),start0:dateKey(m.startDate)||localToday(),why:m.whyThisHelps||'',backfill:false,change:'',changeWhen:'today',changeFrom:'',changeBackfill:false}
     :{id:'',name:'',dose:'',unit:'mg',freq:'once',slots:[],times:['09:00'],limit:'',left:'',perDose:'1',start:localToday(),why:'',backfill:false};
 function medSheet(id){const m=id==='new'?null:S.meds.find(x=>x.id===id);if(id!=='new'&&!m)return '';
   V.md=mdraft(m);
@@ -94,10 +124,17 @@ function medSheet(id){const m=id==='new'?null:S.meds.find(x=>x.id===id);if(id!==
   <div id="medf">${medForm()}</div>
   <div class="sfoot2"><button class="btn ghost" data-act="sclose">Cancel</button><button class="btn primary" data-act="msv">Save medication</button></div>`;}
 /* the field to focus for a save error */
-const MERRF={'Add a name for this medication':'#mn','Keep the name to 40 characters.':'#mn','Enter the dose as a number, like 150.':'#md','Enter a daily limit of 1 or more, or leave it blank.':'#mdl','Choose the day the schedule starts.':'#mds','Enter the pills left as a number, or leave it blank.':'#mpl','Enter the pills per dose as a number, like 1.':'#mppd'};
+const MERRF={'Add a name for this medication':'#mn','Keep the name to 40 characters.':'#mn','Enter the dose as a number, like 150.':'#md','Enter a daily limit of 1 or more, or leave it blank.':'#mdl','Choose the day the schedule starts.':'#mds','Choose a start before this medication’s first change.':'#mds','Some doses are noted before that day.':'#mds','Enter the pills left as a number, or leave it blank.':'#mpl','Enter the pills per dose as a number, like 1.':'#mppd'};
+const merrf=e=>MERRF[e]||(e.startsWith('Choose a day after')?'#mcfd':'');
 const medRedraw=()=>{const f=$('#medf');if(f)f.innerHTML=medForm();};
 /* picking a catalog medicine (chip or name suggestion): a new medication also gets its dose, how often and dose times, as in the live app */
 const mcatFill=c=>{const d=V.md;d.name=c.name;d.unit=c.unit;d.cat=c.id;if(d.id)return;d.dose=String(c.dose);d.freq=fkey(c.freq);d.slots=medicationDefaultSlots(c.freq,c.bedtime);d.times=d.slots.map(s=>MED_SLOT_TIMES[s]||'');};
+const mhistSheet=id=>{const m=S.meds.find(x=>x.id===id);if(!m)return '';const vs=medVersions(m).reverse();
+  return `<div class="grab"></div><h3>${esc(m.name)}</h3><p class="muted" style="margin:0">Each day keeps the dose and schedule it had then.</p>
+  <ul class="mhist">${vs.map(v=>`<li><b>${sdate(v.from)} – ${v.until?sdate(dayOffset(v.until,-1)):'now'}</b><span>${v.name!==m.name?esc(v.name)+' · ':''}${mverText(v,' · ')}</span></li>`).join('')}</ul>
+  <div class="sfoot2"><button class="btn ghost" data-act="sclose">Close</button>${vs.length>1?`<button class="btn" data-act="mundo:${esc(id)}">Undo last change</button>`:''}</div>`;};
+/* the toast's Undo for a medication change: put the snapshot back, and save */
+const medUndo=snap=>()=>{const now=medicationSnapshot();restoreMedicationSnapshot(snap);resec('meds');saveInBackground(()=>{restoreMedicationSnapshot(now);resec('meds');});};
 /* a medication change: redraw the section, flash Saved, save in the background; a failed save puts everything back */
 function medsDone(snap,msg,undo,saved){resec('meds');if(saved)flashSaved($('#s-meds h2'));toast(msg,undo);
   saveInBackground(()=>{restoreMedicationSnapshot(snap);resec('meds');});}
@@ -249,9 +286,21 @@ Object.assign(ACT,{
   mcat:(b,e,x)=>{const c=medicationCatalogMatch(x);c?mcatFill(c):V.md.name=x;medRedraw();},
   mfreq:(b,e,x)=>{const d=V.md;if(!d)return;const n=FREQ.find(f=>f[0]===x)[2];d.freq=x;d.slots=d.slots.slice(0,n);d.times=Array.from({length:n},(_,i)=>d.times[i]||['09:00','14:00','18:00','21:00'][i]);medRedraw();},
   mback:(b)=>{V.md.backfill=!V.md.backfill;b.classList.toggle('on',V.md.backfill);b.setAttribute('aria-pressed',V.md.backfill);},
-  msv:()=>{const d=V.md;if(!d)return;const n=FREQ.find(f=>f[0]===d.freq)[2],snap=medicationSnapshot(),err=saveMedication(Object.assign({},d,{freq:n||'prn'}));
-    if(err){restoreMedicationSnapshot(snap);toast(err);$(MERRF[err])?.focus();return;}
-    closeSheet();V.md=null;medsDone(snap,d.id?'Medication saved':d.backfill&&n?'Medication added. Earlier doses marked taken':'Medication added',null,1);},
+  msv:()=>{const d=V.md;if(!d)return;const n=FREQ.find(f=>f[0]===d.freq)[2],snap=medicationSnapshot(),ch=mchgOn(),k=ch?mchgKind():'',
+      err=saveMedication(Object.assign(mdOut(),ch?{change:k,changeFrom:k==='dose'&&d.changeWhen==='past'?d.changeFrom||'none':'',changeBackfill:!!d.changeBackfill}:{}));
+    if(err){restoreMedicationSnapshot(snap);toast(err);$(merrf(err))?.focus();return;}
+    closeSheet();V.md=null;medsDone(snap,ch?'Medication updated':d.id?'Medication saved':d.backfill&&n?'Medication added. Earlier doses marked taken':'Medication added',null,1);},
+  mcback:(b)=>{const d=V.md;if(!d)return;d.changeBackfill=!d.changeBackfill;b.classList.toggle('on',d.changeBackfill);b.setAttribute('aria-pressed',d.changeBackfill);},
+  /* a medication's history: its versions, newest first, with Undo last change */
+  mhist:(b,e,x)=>{const h=mhistSheet(x);if(!h){toast('This medication is no longer available.');return;}openSheet(h);},
+  mundo:(b,e,x)=>{const m=S.meds.find(y=>y.id===x),vs=m?medVersions(m):[];if(vs.length<2)return;const p=vs.at(-2);
+    openSheet(`<div class="grab"></div><h3>Undo the last change?</h3><p class="muted" style="margin:0">${esc(m.name)} goes back to ${mverText(p)}${p.name!==m.name?' as '+esc(p.name):''}, as it was from ${sdate(p.from)}. Your dose notes stay as they are.</p><div class="exrow" style="margin-top:18px"><button class="btn ghost" data-act="sclose">Keep it</button><button class="btn warn" data-act="mundogo:${esc(x)}">Undo change</button></div>`);
+    V.sheetBack=()=>{const h=mhistSheet(x);h?openSheet(h):closeSheet();};},
+  mundogo:(b,e,x)=>{closeSheet();const snap=medicationSnapshot();if(!undoMedicationChange(x))return;medsDone(snap,'Change undone',medUndo(snap));},
+  /* joining an archived copy into the medication it was switched to */
+  mjoin:(b,e,x,y)=>{const o=S.meds.find(m=>m.id===x),n=S.meds.find(m=>m.id===y);if(!o||!n)return;
+    openSheet(`<div class="grab"></div><h3>Join with ${medNamePlain(n)}?</h3><p class="muted" style="margin:0">${medNamePlain(o)} becomes the earlier part of ${medNamePlain(n)}’s history. Your doses stay as they are.</p><div class="exrow" style="margin-top:18px"><button class="btn ghost" data-act="sclose">Cancel</button><button class="btn primary" data-act="mjoingo:${esc(x)}:${esc(y)}">Join</button></div>`);},
+  mjoingo:(b,e,x,y)=>{const n=S.meds.find(m=>m.id===y);closeSheet();if(!n)return;const snap=medicationSnapshot();if(!joinMedication(x,y))return;medsDone(snap,'Joined into '+n.name,medUndo(snap));},
   /* archive keeps the history, with Undo */
   march:(b,e,x)=>{const m=S.meds.find(y=>y.id===x);if(!m)return;const snap=medicationSnapshot();setMedicationActive(x,false);
     medsDone(snap,m.name+' archived',()=>{setMedicationActive(x,true);resec('meds');saveInBackground(()=>{setMedicationActive(x,false);resec('meds');});});},
@@ -319,10 +368,16 @@ Object.assign(ACT,{
 });
 
 app.addEventListener('input',e=>{const t=e.target;
-  if(t.dataset.md&&V.md){const [f,i]=t.dataset.md.split('.');i!=null?V.md[f][+i]=t.value:V.md[f]=t.value;if(f==='name'){const c=MEDICATION_CATALOG.flatMap(g=>g.items).find(c=>c.name===t.value);if(c&&V.md.cat!==c.id){mcatFill(c);const id=t.id;$('#medf')?medRedraw():$('#medit')&&($('#medit').outerHTML=medEditor());const n=$('#'+id);if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}}}if(f==='start'){const k=$('#mbk');if(k)k.outerHTML=mbackHTML();}return;}
+  if(t.dataset.md&&V.md){const [f,i]=t.dataset.md.split('.');i!=null?V.md[f][+i]=t.value:V.md[f]=t.value;if(f==='name'){const c=MEDICATION_CATALOG.flatMap(g=>g.items).find(c=>c.name===t.value);if(c&&V.md.cat!==c.id){mcatFill(c);const id=t.id;$('#medf')?medRedraw():$('#medit')&&($('#medit').outerHTML=medEditor());const n=$('#'+id);if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}}}if(f==='start'){const k=$('#mbk');if(k)k.outerHTML=mbackHTML();}if(['name','dose','unit'].includes(f))mchgSync();return;}
   if(t.id==='swhy'){const n=t.value.split('\n').filter(x=>x.trim()).length;$('#whyc').textContent=`${n} of 15`;}});
 /* Text saves when you leave the field: name (emptying it keeps the old one), currency, goal, amount, reasons, country */
 app.addEventListener('change',e=>{const t=e.target;if(t.id==='ercb'){$('#erok').disabled=!t.checked;return;}
+  /* "This change is…": the answer, and the first day of a new dose */
+  if(t.dataset.mc&&V.md){const d=V.md,k=t.dataset.mc;
+    if(k==='change'){d.change=t.value;const w=$('#mcwhen');if(w)w.hidden=t.value!=='dose';}
+    if(k==='when'){d.changeWhen=t.value;const m=mchgMed();if(t.value==='past'&&!d.changeFrom&&m){const y=dayOffset(localToday(),-1),a=medChangeEarliest(m);d.changeFrom=a>y?a:y;}const p=$('#mcpast');if(p)p.innerHTML=mcpastHTML();}
+    if(k==='from'){d.changeFrom=t.value;const c=$('#mcbk');if(c)c.innerHTML=mcbkHTML();}
+    return;}
   if(t.id==='rfile'){const f=t.files[0];t.value='';if(!f)return;readBackupFile(f).then(r=>{V.rst=r;openSheet(`<div class="grab"></div><h3>Restore this backup?</h3><p class="muted" style="margin:0">It replaces the Reclaim data in the app with <b>${esc(f.name)}</b>. Make a backup first if you might want what’s here now.</p><div class="sfoot2"><button class="btn ghost" data-act="sclose">Cancel</button><button class="btn primary" data-act="restorego">Restore backup</button></div>`);},err=>bkErr(err,'The backup was not restored.'));return;}
   if(t.dataset.q&&t.value){qo(t.dataset.q).start=t.value;qRefresh(t.dataset.q);$('#qdt-'+t.dataset.q)?.focus();return;}
   if(!t.matches('[data-save]'))return;
