@@ -31,7 +31,8 @@ vm.runInContext(`{ const Real = Date; let current = Real.now();
 vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
-  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays };`, context);
+  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
+  medChangeAsked, medChangeDefault, medChangeEarliest };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -446,14 +447,14 @@ test('a limit set or changed this afternoon applies to today; a quit plan begun 
   start({ vices: smoking({ mode: 'reduce', at: '2026-11-09T14:00:00', target: 3, days: [1, 3, 5] }) });
   same([app.limitStatus('smoking', '2026-11-09').mode, app.limitStatus('smoking', '2026-11-09').allowedToday], ['reduce', true]);
 });
-test('changing a dose keeps the doses already noted: the new schedule starts today with today\'s doses on it', () => {
+test('a change to a different medication keeps the doses already noted: the new one starts today with today\'s doses on it', () => {
   setNow('2026-11-09T12:00:00');
   const doses = {};
   for (let d = 1; d <= 8; d++) doses['2026-11-0' + d] = { daily: [{ slot: 0, at: '2026-11-0' + d + 'T08:00:00' }, { slot: 1, at: '2026-11-0' + d + 'T20:00:00' }] };
   doses['2026-11-09'] = { daily: [{ slot: 0, at: '2026-11-09T08:00:00' }] };
   start({ meds: [medication({ startDate: '2026-11-01T12:00:00' })], doses,
     profile: { name: 'Sam', companion: { trackMedications: true, reminders: { 'daily:0': { time: '08:00' }, 'daily:1': { time: '20:00' } } } } });
-  const draft = { id: 'daily', name: 'Sample', dose: '20', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01' };
+  const draft = { id: 'daily', name: 'Sample', dose: '20', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01', change: 'other' };
   assert.equal(app.saveMedication(draft), '');
   const copy = app.S.meds.find(m => m.active);
   assert.notEqual(copy.id, 'daily');
@@ -700,4 +701,102 @@ test('the Journal shows the dose of the day it lists', () => {
   assert.equal(app.dayMeds('2026-01-10')[0].title, 'Sample · 150 mg');
   assert.equal(app.dayMeds('2026-02-10')[0].title, 'Sample · 300 mg');
   assert.equal(app.journalDoseNoted('2026-01-10'), true);
+});
+
+// Saving a change to a medication that already has dose notes: a new dose or schedule, a fix, or a different medication.
+const noted = (days, over = {}) => Object.fromEntries(days.map(d => [d, { daily: [{ slot: 0, at: d + 'T08:00:00' }, { slot: 1, at: d + 'T20:00:00' }], ...over }]));
+const editDraft = (over = {}) => ({ id: 'daily', name: 'Sample', dose: '10', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01', ...over });
+const startNoted = (med = {}, doses = noted(['2026-11-05', '2026-11-06'])) => {
+  setNow('2026-11-09T12:00:00');
+  start({ meds: [medication({ startDate: '2026-11-01T12:00:00', ...med })], doses });
+};
+test('the change question comes up only for a noted medication whose name, dose, unit or schedule changed', () => {
+  startNoted();
+  assert.equal(app.medChangeAsked(editDraft()), false);
+  assert.equal(app.medChangeAsked(editDraft({ why: 'A note', slots: ['Early', 'Late'], times: ['07:00', '19:00'] })), false);
+  assert.equal(app.medChangeAsked(editDraft({ start: '2026-10-20' })), false);   // a start date alone is a correction
+  assert.equal(app.medChangeAsked(editDraft({ dose: '20' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ unit: 'mcg' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ freq: 'prn' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ name: 'Other' })), true);
+  assert.equal(app.medChangeAsked({ ...editDraft({ dose: '20' }), id: '' }), false);
+  startNoted({}, {});
+  assert.equal(app.medChangeAsked(editDraft({ dose: '20' })), false);
+});
+test('a name change defaults to a different medication; anything else to a new dose', () => {
+  startNoted();
+  assert.equal(app.medChangeDefault(editDraft({ dose: '20' })), 'dose');
+  assert.equal(app.medChangeDefault(editDraft({ name: 'Other', dose: '20' })), 'other');
+});
+test('a new dose keeps the same medication and remembers the old one up to the day it changed', () => {
+  startNoted();
+  const before = JSON.stringify(app.S.doses);
+  assert.equal(app.saveMedication(editDraft({ dose: '20', freq: 1, slots: ['Morning'], times: ['08:00'] })), '');
+  assert.equal(app.S.meds.length, 1);
+  const m = app.S.meds[0];
+  same([m.id, m.dose, m.freq, m.slots, app.dateKey(m.startDate)], ['daily', 20, 1, ['Morning'], '2026-11-01']);
+  same(m.changes, [{ until: '2026-11-09', name: 'Sample', catalogId: '', dose: 10, unit: 'mg', freq: 2, slots: ['Morning', 'Evening'] }]);
+  assert.equal(JSON.stringify(app.S.doses), before);
+  assert.equal(app.medVersion(m, '2026-11-06').dose, 10);
+});
+test('a new dose can start on an earlier day, but not before the current one began or in the future', () => {
+  startNoted();
+  assert.equal(app.medChangeEarliest(app.S.meds[0]), '2026-11-02');
+  assert.match(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-01' })), /^Choose a day after /);
+  assert.match(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-10' })), /^Choose a day after /);
+  assert.equal(app.S.meds[0].changes, undefined);
+  assert.equal(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-02' })), '');
+  assert.equal(app.S.meds[0].changes[0].until, '2026-11-02');
+});
+test('a second new dose on the day the current one began rewrites it', () => {
+  startNoted({ dose: 20, changes: [oldVersion({ until: '2026-11-09', dose: 10, freq: 2, slots: ['Morning', 'Evening'] })] });
+  assert.equal(app.saveMedication(editDraft({ dose: '30' })), '');
+  const m = app.S.meds[0];
+  same([m.dose, m.changes.length, m.changes[0].dose], [30, 1, 10]);
+});
+test('a new dose from an earlier day can mark the days since as taken, without touching what was noted', () => {
+  startNoted({ freq: 1, slots: ['Morning'] }, {
+    '2026-11-06': { daily: [{ slot: 0, at: '2026-11-06T08:00:00' }] },
+    '2026-11-07': { daily: [{ slot: 1, at: '2026-11-07T20:00:00', skipped: true }] } });
+  const draft = editDraft({ freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:30'], changeFrom: '2026-11-06', changeBackfill: true });
+  assert.equal(app.saveMedication(draft), '');
+  const slotsOn = d => (app.S.doses[d] && app.S.doses[d].daily || []).map(e => [e.slot, !!e.skipped]);
+  same(slotsOn('2026-11-06'), [[0, false], [1, false]]);
+  same(slotsOn('2026-11-07'), [[1, true], [0, false]]);
+  same(slotsOn('2026-11-08'), [[0, false], [1, false]]);
+  same(slotsOn('2026-11-09'), []);
+  assert.equal(app.S.doses['2026-11-06'].daily[1].at, new context.Date('2026-11-06T20:30:00').toISOString());
+  assert.equal(app.S.doses['2026-11-06'].daily[0].at, '2026-11-06T08:00:00');
+});
+test('fixing a mistake rewrites the medication and keeps its earlier versions', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] });
+  assert.equal(app.saveMedication(editDraft({ dose: '15', change: 'fix' })), '');
+  const m = app.S.meds[0];
+  same([app.S.meds.length, m.id, m.dose, m.changes], [1, 'daily', 15, [oldVersion({ until: '2026-11-05' })]]);
+});
+test('a different medication archives the old one with its versions and starts a new one without them', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] }, { ...noted(['2026-11-06']), '2026-11-09': { daily: [{ slot: 0, at: '2026-11-09T08:00:00' }] } });
+  assert.equal(app.saveMedication(editDraft({ name: 'Other', dose: '15' })), '');
+  const old = app.S.meds.find(m => m.id === 'daily'), next = app.S.meds.find(m => m.id !== 'daily');
+  same([old.active, old.changes.length, next.active, 'changes' in next, app.dateKey(next.startDate)], [false, 1, true, false, '2026-11-09']);
+  same(app.S.doses['2026-11-09'][next.id].map(e => e.slot), [0]);
+  assert.equal(app.S.doses['2026-11-09'].daily, undefined);
+  assert.equal(app.S.doses['2026-11-06'].daily.length, 2);
+});
+test('moving the start date is a correction, refused where it would pass a change or hide noted doses', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] });
+  assert.equal(app.saveMedication(editDraft({ start: '2026-11-05' })), 'Choose a start before this medication’s first change.');
+  startNoted();
+  assert.equal(app.saveMedication(editDraft({ start: '2026-11-06' })), 'Some doses are noted before that day.');
+  assert.equal(app.dateKey(app.S.meds[0].startDate), '2026-11-01');
+  assert.equal(app.saveMedication(editDraft({ start: '2026-10-20' })), '');
+  same([app.S.meds.length, app.S.meds[0].id, app.dateKey(app.S.meds[0].startDate), 'changes' in app.S.meds[0]], [1, 'daily', '2026-10-20', false]);
+});
+test('a new dose with a new number of pills per dose restarts the count', () => {
+  startNoted({ supply: { left: 30, perDose: 1, asOf: '2026-11-01T12:00:00.000Z' } }, {});
+  app.S.doses = noted(['2026-11-01']);
+  assert.equal(app.saveMedication(editDraft({ dose: '20', left: '28', perDose: '2' })), '');
+  const m = app.S.meds[0];
+  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf], ['daily', 28, 2, new context.Date('2026-11-09T12:00:00').toISOString()]);
+  assert.equal(m.changes.length, 1);
 });
