@@ -619,8 +619,8 @@ test('a malformed changes list is dropped and the medication kept', () => {
   const bad = [
     [{ until: 'nope', dose: 1 }],
     [oldVersion({ until: '2026-03-01' }), oldVersion({ until: '2026-02-01' })],
-    [oldVersion({ until: '2026-01-01' })],
-    [oldVersion({ until: '2025-12-01' })],
+    [oldVersion({ until: '2026-02-01' }), oldVersion({ until: '2026-02-01' })],
+    [oldVersion({ until: '2026-02-30' })],
     [oldVersion({ unit: 'bottles' })],
     [oldVersion({ freq: 7 })],
     [oldVersion({ dose: 'lots' })],
@@ -641,6 +641,25 @@ test('a good changes list survives load', () => {
   const copy = JSON.parse(JSON.stringify(app.S));
   app.applyState(copy);
   same(app.S.meds[0].changes, changes);
+});
+
+test('a change saved in one time zone keeps its history when opened in another', () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    setNow('2026-11-09T12:00:00');
+    start({ meds: [medication({ startDate: new context.Date('2026-11-01T12:00:00').toISOString(), changes: [oldVersion({ until: '2026-11-02' })] })] });
+    const saved = JSON.stringify(app.S);
+    process.env.TZ = 'Asia/Tokyo';
+    app.applyState(JSON.parse(saved));
+    const m = app.S.meds[0];
+    same(m.changes, [oldVersion({ until: '2026-11-02' })]);
+    assert.equal(app.medVersion(m, '2026-11-05').dose, 10);
+    assert.equal(app.medVersion(m, '2026-11-01').dose, 150);
+    same(app.medVersions(m).map(v => [v.dose, v.until]), [[150, '2026-11-02'], [10, '']]);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });
 
 // A once-a-day medication at 150 mg until Feb 1, twice a day at 300 mg from then on; the morning dose noted every day of January.

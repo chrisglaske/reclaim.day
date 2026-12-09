@@ -37,19 +37,21 @@
   // Dose units a medication may use (the same list Settings offers).
   const STATE_MED_UNITS = ['mg', 'mcg', 'g', 'mL', 'IU', 'pill', 'patch', 'puff', 'drop'];
 
-  // A medication's earlier versions, oldest first, or [] when the list is empty or any entry is malformed: each needs a real
-  // day (`until`) later than the one before and later than the start day, text name and catalog id, a numeric dose, a known unit,
-  // 1 to 4 doses a day or "prn", and text slots.
-  // The local YYYY-MM-DD of a date or date string, or '' when it isn't a real one.
+  // The local YYYY-MM-DD of a date or date string, or '' when it isn't a real one. The same as dateKey, which lives in
+  // core.html: this file also runs on its own (the backup round-trip check loads only state.html).
   function stateDayKey(value) {
     const date = typeof value === 'string' && value ? new Date(value) : null;
     if (!date || Number.isNaN(date.getTime())) return '';
     return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
   }
 
-  function stateMedChanges(list, startDate) {
+  // A medication's earlier versions, oldest first, or [] when the list is empty or any entry is malformed: each needs a real
+  // day (`until`) later than the one before, text name and catalog id, a numeric dose, a known unit, 1 to 4 doses a day or
+  // "prn", and text slots. The first `until` isn't checked against the start date: that is a moment, and its local day can
+  // fall a day later in another time zone.
+  function stateMedChanges(list) {
     if (!Array.isArray(list) || !list.length) return [];
-    let previous = stateDayKey(startDate);
+    let previous = '';
     const result = [];
     for (const entry of list) {
       if (!stateObject(entry) || typeof entry.until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.until) || stateDayKey(entry.until + 'T12:00:00') !== entry.until ||
@@ -64,7 +66,7 @@
   }
 
   function stateMedChangesField(med) {
-    const changes = stateMedChanges(med.changes, med.startDate);
+    const changes = stateMedChanges(med.changes);
     return changes.length ? { changes: changes } : {};
   }
 
