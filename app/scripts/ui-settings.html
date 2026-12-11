@@ -143,7 +143,7 @@ const mcatFill=c=>{const d=V.md;d.name=c.name;d.unit=c.unit;d.cat=c.id;if(d.id)r
 const mhistSheet=id=>{const m=S.meds.find(x=>x.id===id);if(!m)return '';const vs=medVersions(m).reverse();
   return `<div class="grab"></div><h3>${esc(m.name)}</h3><p class="muted" style="margin:0">Each day keeps the dose and schedule it had then.</p>
   <ul class="mhist">${vs.map(v=>`<li><b>${sdate(v.from)} – ${v.until?sdate(dayOffset(v.until,-1)):'now'}</b><span>${v.name!==m.name?esc(v.name)+' · ':''}${mverText(v,' · ')}</span></li>`).join('')}</ul>
-  <div class="sfoot2"><button class="btn ghost" data-act="sclose">Close</button>${vs.length>1?`<button class="btn" data-act="mundo:${esc(id)}">Undo last change</button>`:''}</div>`;};
+  <div class="sfoot2"><button class="btn ghost" data-act="sclose">Close</button>${vs.length>1?`<button class="btn" data-act="mvundo:${esc(id)}">Undo last change</button>`:''}</div>`;};
 /* the toast's Undo for a medication change: put the snapshot back, and save */
 const medUndo=snap=>()=>{const now=medicationSnapshot();restoreMedicationSnapshot(snap);resec('meds');saveInBackground(()=>{restoreMedicationSnapshot(now);resec('meds');});};
 /* a medication change: redraw the section, flash Saved, save in the background; a failed save puts everything back */
@@ -307,10 +307,10 @@ Object.assign(ACT,{
   mcback:(b)=>{const d=V.md;if(!d)return;d.changeBackfill=!d.changeBackfill;b.classList.toggle('on',d.changeBackfill);b.setAttribute('aria-pressed',d.changeBackfill);},
   /* a medication's history: its versions, newest first, with Undo last change */
   mhist:(b,e,x)=>{const h=mhistSheet(x);if(!h){toast('This medication is no longer available.');return;}openSheet(h);},
-  mundo:(b,e,x)=>{const m=S.meds.find(y=>y.id===x),vs=m?medVersions(m):[];if(vs.length<2)return;const p=vs.at(-2);
-    openSheet(`<div class="grab"></div><h3>Undo the last change?</h3><p class="muted" style="margin:0">${esc(m.name)} goes back to ${mverText(p)}${p.name!==m.name?' as '+esc(p.name):''}, as it was from ${sdate(p.from)}. Your dose notes stay as they are.</p><div class="exrow" style="margin-top:18px"><button class="btn ghost" data-act="sclose">Keep it</button><button class="btn warn" data-act="mundogo:${esc(x)}">Undo change</button></div>`);
+  mvundo:(b,e,x)=>{const m=S.meds.find(y=>y.id===x),vs=m?medVersions(m):[];if(vs.length<2)return;const p=vs.at(-2);
+    openSheet(`<div class="grab"></div><h3>Undo the last change?</h3><p class="muted" style="margin:0">${esc(m.name)} goes back to ${mverText(p)}${p.name!==m.name?' as '+esc(p.name):''}, as it was from ${sdate(p.from)}. Your dose notes stay as they are.</p><div class="exrow" style="margin-top:18px"><button class="btn ghost" data-act="sclose">Keep it</button><button class="btn warn" data-act="mvundogo:${esc(x)}">Undo change</button></div>`);
     V.sheetBack=()=>{const h=mhistSheet(x);h?openSheet(h):closeSheet();};},
-  mundogo:(b,e,x)=>{closeSheet();const snap=medicationSnapshot();if(!undoMedicationChange(x))return;medsDone(snap,'Change undone',medUndo(snap));},
+  mvundogo:(b,e,x)=>{closeSheet();const snap=medicationSnapshot();if(!undoMedicationChange(x))return;medsDone(snap,'Change undone',medUndo(snap));},
   /* joining an archived copy into the medication it was switched to */
   mjoin:(b,e,x,y)=>{const o=S.meds.find(m=>m.id===x),n=S.meds.find(m=>m.id===y);if(!o||!n)return;
     openSheet(`<div class="grab"></div><h3>Join with ${medNamePlain(n)}?</h3><p class="muted" style="margin:0">${medNamePlain(o)} becomes the earlier part of ${medNamePlain(n)}’s history. Your noted doses stay. If both have the same dose noted on the same day, the earlier one is kept.</p><div class="exrow" style="margin-top:18px"><button class="btn ghost" data-act="sclose">Cancel</button><button class="btn primary" data-act="mjoingo:${esc(x)}:${esc(y)}">Join</button></div>`);},

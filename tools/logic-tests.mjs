@@ -3,7 +3,7 @@
 //   node tools/logic-tests.mjs --zones   once in each of several time zones
 // Every expected value is written out here. Days and times are local, so each zone must give the same answers.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -980,4 +980,24 @@ test('the appointment summary names a medication change inside the range', () =>
   assert.equal(rows[0].title, 'Bupropion 300 mg');
   assert.ok(rows[0].line.startsWith('All doses taken on'), rows[0].line);
   same(app.apptMeds({ start: '2026-10-02', end: '2026-10-09', label: 'x' }, new Set(['b']))[0].changes, []);
+});
+test('each tap action name belongs to one screen', () => {
+  // Screens add their actions to one shared ACT map, so a second file using the same name
+  // silently replaces the first. Guided setup wraps the Settings unit and limit actions on purpose.
+  const wraps = new Set(['hunit', 'lim']);
+  const owners = {};
+  for (const file of readdirSync(scripts).filter(f => f.endsWith('.html'))) {
+    const text = readFileSync(join(scripts, file), 'utf8');
+    for (const block of text.matchAll(/Object\.assign\(ACT,\s*\{/g)) {
+      let depth = 1, top = '';
+      for (let i = block.index + block[0].length; i < text.length && depth > 0; i++) {
+        const c = text[i];
+        if ('({['.includes(c)) depth++; else if (')}]'.includes(c)) depth--;
+        if (depth === 1) top += c;
+      }
+      for (const [, name] of top.matchAll(/(?:^|[,\n])\s*([A-Za-z_$][\w$]*)\s*:/g)) (owners[name] ??= []).push(file);
+    }
+  }
+  assert.ok(owners.mpick && owners.msv, 'the scan finds the actions');
+  same(Object.entries(owners).filter(([name, files]) => files.length > 1 && !wraps.has(name)).map(([name, files]) => `${name}: ${files.join(', ')}`), []);
 });
