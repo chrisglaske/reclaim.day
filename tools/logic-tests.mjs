@@ -987,17 +987,19 @@ test('each tap action name belongs to one screen', () => {
   const wraps = new Set(['hunit', 'lim']);
   const owners = {};
   for (const file of readdirSync(scripts).filter(f => f.endsWith('.html'))) {
-    const text = readFileSync(join(scripts, file), 'utf8');
-    for (const block of text.matchAll(/Object\.assign\(ACT,\s*\{/g)) {
-      let depth = 1, top = '';
-      for (let i = block.index + block[0].length; i < text.length && depth > 0; i++) {
+    const text = readFileSync(join(scripts, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // Object.assign(ACT, {…}), or Object.entries({…}).forEach(… ACT[verb] = …) as in the check-in
+    for (const block of text.matchAll(/Object\.assign\(ACT,\s*\{|Object\.entries\(\{/g)) {
+      let depth = 1, top = '', i = block.index + block[0].length;
+      for (; i < text.length && depth > 0; i++) {
         const c = text[i];
         if ('({['.includes(c)) depth++; else if (')}]'.includes(c)) depth--;
         if (depth === 1) top += c;
       }
+      if (block[0].startsWith('Object.entries') && !/^\)\.forEach\([^]{0,60}ACT\[/.test(text.slice(i))) continue;
       for (const [, name] of top.matchAll(/(?:^|[,\n])\s*([A-Za-z_$][\w$]*)\s*:/g)) (owners[name] ??= []).push(file);
     }
   }
-  assert.ok(owners.mpick && owners.msv, 'the scan finds the actions');
+  assert.ok(owners.mpick && owners.msv && owners.fnext && owners.fgo && owners.mundo, 'the scan finds the actions');
   same(Object.entries(owners).filter(([name, files]) => files.length > 1 && !wraps.has(name)).map(([name, files]) => `${name}: ${files.join(', ')}`), []);
 });
