@@ -1,0 +1,155 @@
+{
+  "version": 5,
+  "onboarded": true,
+  "setupVersion": 3,
+  "createdAt": "2026-01-05T09:00:00.000Z",
+  "profile": {
+    "name": "Sam (medication changes fixture)",
+    "country": "ca",
+    "currency": "CAD",
+    "reasons": [
+      "Breathe easier"
+    ],
+    "goal": {
+      "name": "New bike",
+      "amount": 400
+    },
+    "companion": {
+      "toolkit": [
+        "Drink water"
+      ],
+      "intentions": [],
+      "intentionDays": {},
+      "reflections": {},
+      "reminders": {},
+      "reminderActions": {},
+      "trackMedications": true,
+      "hideCounters": false,
+      "theme": "pine",
+      "autoLight": "pine"
+    }
+  },
+  "vices": {
+    "smoking": {
+      "enabled": true,
+      "perDay": 12,
+      "costPerDay": 9.5,
+      "phases": [
+        {
+          "mode": "reduce",
+          "at": "2026-01-05T09:00:00.000Z",
+          "target": 6
+        }
+      ]
+    },
+    "vaping": {
+      "enabled": false,
+      "perDay": 0,
+      "costPerDay": 0,
+      "phases": []
+    },
+    "drinking": {
+      "enabled": false,
+      "perDay": 0,
+      "costPerDay": 0,
+      "phases": []
+    }
+  },
+  "meds": [
+    {
+      "id": "med-1",
+      "catalogId": "",
+      "name": "Sample med",
+      "dose": 300,
+      "unit": "mg",
+      "freq": 2,
+      "slots": [
+        "Morning",
+        "Evening"
+      ],
+      "startDate": "2026-01-05T09:00:00.000Z",
+      "active": true,
+      "timeline": null,
+      "alcohol": null,
+      "whyThisHelps": "",
+      "dailyLimit": null,
+      "changes": [
+        {
+          "until": "2026-01-20",
+          "name": "Sample med",
+          "catalogId": "",
+          "dose": 100,
+          "unit": "mg",
+          "freq": 1,
+          "slots": [
+            "Daily dose"
+          ]
+        },
+        {
+          "until": "2026-02-03",
+          "name": "Sample med",
+          "catalogId": "",
+          "dose": 150,
+          "unit": "mg",
+          "freq": 2,
+          "slots": [
+            "Morning",
+            "Evening"
+          ]
+        }
+      ]
+    }
+  ],
+  "slips": [
+    {
+      "id": "slip-1",
+      "vice": "smoking",
+      "at": "2026-01-06T18:00:00.000Z",
+      "amount": 1,
+      "cost": "",
+      "triggers": [
+        "Stress"
+      ],
+      "why": "",
+      "action": "log",
+      "kind": "use",
+      "createdAt": "2026-01-06T18:01:00.000Z",
+      "productType": "Cigarette"
+    }
+  ],
+  "cravings": [
+    {
+      "id": "craving-1",
+      "vice": "smoking",
+      "at": "2026-01-07T12:00:00.000Z"
+    }
+  ],
+  "doses": {
+    "2026-01-10": {
+      "med-1": [
+        {
+          "slot": 0,
+          "at": "2026-01-10T08:00:00.000Z",
+          "note": "Earlier dose"
+        }
+      ]
+    },
+    "2026-02-10": {
+      "med-1": [
+        {
+          "slot": 0,
+          "at": "2026-02-10T08:00:00.000Z",
+          "note": "Current dose"
+        }
+      ]
+    }
+  },
+  "journal": {
+    "2026-01-06": {
+      "morning": {
+        "mood": 4,
+        "note": "Fixture entry"
+      }
+    }
+  }
+}

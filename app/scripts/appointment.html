@@ -228,6 +228,19 @@
       .map(med => ({ id: med.id, name: med.name, archived: !med.active, on: apptMedShown(med, range, days) }));
   }
 
+  const APPT_FREQ_WORDS = { 1: 'once a day', 2: 'twice a day', 3: '3 times a day', 4: '4 times a day', prn: 'as needed' };
+  // One line per dose or schedule change that took effect inside the range, oldest first.
+  function apptChanges(med, range) {
+    const versions = medVersions(med);
+    return versions.slice(0, -1).map((old, i) => ({ old, next: versions[i + 1] }))
+      .filter(({ old }) => old.until >= range.start && old.until <= range.end)
+      .map(({ old, next }) => {
+        const days = dayDistance(old.from, old.until);
+        const was = (old.name !== next.name ? old.name + ' ' : '') + (old.dose ? formatQuantity(old.dose) + ' ' + old.unit + ' ' : '') + (APPT_FREQ_WORDS[old.freq] || '');
+        return 'Since ' + apptShort(next.from) + ' (was ' + was.trim() + ' for ' + days + ' day' + (days === 1 ? '' : 's') + ')';
+      });
+  }
+
   // selected: a Set of medication ids the person picked, or null for the default.
   function apptMeds(range, selected) {
     if (!medicationTrackingEnabled()) return [];
@@ -236,23 +249,19 @@
       ? logicObject(med) && !med.deletedAt && selected.has(med.id)
       : apptMedShown(med, range, days))
       .map(med => {
-        const dose = med.dose ? formatQuantity(med.dose) + ' ' + med.unit : '';
-        const title = med.name + (dose ? ' ' + dose : '');
-        if (med.freq === 'prn') {
-          let total = 0, daysWith = 0, over = 0;
-          const limit = Number(med.dailyLimit) || 0;
-          days.forEach(day => {
-            const n = medicationEvents(med, day).filter(e => Number(e.slot) === -1 && !e.skipped).length;
-            total += n; if (n) daysWith += 1; if (limit && n > limit) over += 1;
-          });
-          const plan = 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '');
-          const line = total ? apptPlural(total, 'dose') + ' on ' + apptPlural(daysWith, 'day') + (over ? ' · over the personal limit on ' + apptPlural(over, 'day') : '') : 'No doses noted';
-          return { id: med.id, title, plan, prn: true, archived: !med.active, line, glance: title + ': ' + line.charAt(0).toLowerCase() + line.slice(1) };
-        }
-        const times = (Array.isArray(med.slots) ? med.slots : []).map((label, i) => {
-          const r = reminders[med.id + ':' + i];
-          return label + (r && /^\d\d:\d\d$/.test(r.time) ? ' ' + apptTime('2000-01-01T' + r.time) : '');
+        const shown = medVersion(med, range.end) || med;
+        const dose = shown.dose ? formatQuantity(shown.dose) + ' ' + shown.unit : '';
+        const title = shown.name + (dose ? ' ' + dose : '');
+        const changes = apptChanges(med, range);
+        // Each day is read by its own version: doses as needed on as-needed days, the schedule on scheduled ones.
+        let total = 0, daysWith = 0, over = 0, prnDays = 0;
+        const limit = Number(med.dailyLimit) || 0;
+        days.filter(day => (medVersion(med, day) || med).freq === 'prn').forEach(day => {
+          const n = medicationEvents(med, day).filter(e => Number(e.slot) === -1 && !e.skipped).length;
+          prnDays += 1; total += n; if (n) daysWith += 1; if (limit && n > limit) over += 1;
         });
+        const asNeeded = asWord => apptPlural(total, 'dose') + (asWord ? ' as needed' : '') + ' on ' + apptPlural(daysWith, 'day') +
+          (over ? ' · over the personal limit on ' + apptPlural(over, 'day') : '');
         let sched = 0, complete = 0, skips = 0, late = 0;
         const reasons = new Map();
         days.forEach(day => {
@@ -269,12 +278,23 @@
             }
           });
         });
+        if (med.freq === 'prn' && !sched) {
+          const plan = 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '');
+          const line = total ? asNeeded(false) : 'No doses noted';
+          return { id: med.id, title, changes, plan, prn: true, archived: !med.active, line, glance: title + ': ' + line.charAt(0).toLowerCase() + line.slice(1) };
+        }
+        const extra = total ? ' · ' + asNeeded(true) : '';
+        const times = (Array.isArray(med.slots) ? med.slots : []).map((label, i) => {
+          const r = reminders[med.id + ':' + i];
+          return label + (r && /^\d\d:\d\d$/.test(r.time) ? ' ' + apptTime('2000-01-01T' + r.time) : '');
+        });
         const why = [...reasons].map(([r, n]) => r + (n > 1 ? ' (' + n + ')' : '')).join(', ');
         const parts = [sched ? 'All doses taken on ' + complete + ' of ' + apptPlural(sched, 'day') : 'No scheduled days in this period'];
         if (skips) parts.push(apptPlural(skips, 'dose') + ' skipped' + (why ? ': ' + why : ''));
         if (late) parts.push(apptPlural(late, 'dose') + ' taken over an hour late');
-        return { id: med.id, title, plan: times.join(', ') || 'Scheduled', prn: false, archived: !med.active, line: parts.join(' · '),
-          glance: title + ': ' + (sched ? 'all doses on ' + complete + ' of ' + apptPlural(sched, 'day') : 'no scheduled days') + (skips ? ' · ' + skips + ' skipped' + (why ? ' (' + why + ')' : '') : '') };
+        const plan = med.freq === 'prn' ? 'As needed' + (limit ? ' · up to ' + limit + ' a day' : '') : times.join(', ') || 'Scheduled';
+        return { id: med.id, title, changes, plan, prn: med.freq === 'prn', archived: !med.active, line: parts.join(' · ') + extra,
+          glance: title + ': ' + (sched ? 'all doses on ' + complete + ' of ' + apptPlural(sched, 'day') : 'no scheduled days') + (skips ? ' · ' + skips + ' skipped' + (why ? ' (' + why + ')' : '') : '') + extra };
       });
   }
 
@@ -415,7 +435,7 @@
     const sec = (title, lines) => { L.push(title.toUpperCase(), ...lines, ''); };
     if (apptTopics(appt).length) sec('Medications to discuss', apptTopics(appt).map(m => '- ' + m.title + (m.note ? ': ' + m.note : '')));
     if (on.glance) sec('At a glance', d.glance.length ? d.glance.map(g => '- ' + g) : ['Nothing noted in this period.']);
-    if (on.meds) sec('Medication', d.meds.length ? d.meds.flatMap(m => [m.title + (m.archived ? ' (stopped)' : '') + ' · ' + m.plan, '  ' + m.line]) : ['No medications tracked.']);
+    if (on.meds) sec('Medication', d.meds.length ? d.meds.flatMap(m => [m.title + (m.archived ? ' (stopped)' : '') + ' · ' + m.plan, ...m.changes.map(c => '  ' + c), '  ' + m.line]) : ['No medications tracked.']);
     if (on.health) sec('Health complaints', d.health.length ? d.health.map(h => h.tag + ': ' + apptPlural(h.days.length, 'day') + ' (' + h.days.map(insightsDateLabel).join(', ') + ')') : ['None noted in this period.']);
     if (on.habits) sec('Habits', d.habits.length ? d.habits.flatMap(h => [h.name + ' · ' + h.plan,
       ...h.rows.map(r => '  ' + r.label + ': ' + (h.quit ? apptPlural(r.n, 'moment') + ', ' + r.free + ' days without' : r.amt + ' ' + h.unit + ' (' + r.perDay + '/day)' + (h.reduce ? ', within limit ' + r.within + ' days' : '')))]) : ['No habits tracked.']);

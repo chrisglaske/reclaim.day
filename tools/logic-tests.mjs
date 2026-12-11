@@ -3,7 +3,7 @@
 //   node tools/logic-tests.mjs --zones   once in each of several time zones
 // Every expected value is written out here. Days and times are local, so each zone must give the same answers.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -28,10 +28,11 @@ const context = vm.createContext({ window: {}, document: {}, requestAnimationFra
 vm.runInContext(`{ const Real = Date; let current = Real.now();
   globalThis.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [current])); } static now() { return current; } };
   globalThis.__clock = at => { current = new Real(at).getTime(); }; }`, context);
-vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights'].map(source).join('\n') + `
+vm.runInContext(['core', 'state', 'habits', 'meds', 'today', 'settings', 'settings-meds', 'insights', 'model', 'journal', 'appointment'].map(source).join('\n') + `
 ;globalThis.__app = { S, applyState, todayUI, localToday, dateKey, dayOffset, dayDistance, dailyUse, limitStatus, streakHistory, nextMilestone, habitWeek,
   totals, dailyEstimatedSavings, makeMoment, trackingDoseSchedule, trackingDoseLate, medDayStatus, medAdherence, missedDoses, addDoseEvent, skipDoseEvent,
-  todayActions, saveMedication, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney };`, context);
+  todayActions, saveMedication, medicationDraftError, setQuitPlan, vicePlan, migrate, firstWeekChecklist, startFirstWeek, returnDay, noteForTomorrow, supplyLeft, runningLow, insightsDaily, fmtMoney, medVersion, medVersions, medTitle, journalDoseNoted, journalDayEvents, dayMeds, medicationHistoryDays,
+  medChangeAsked, medChangeDefault, medChangeEarliest, undoMedicationChange, medJoinTargets, joinMedication, medicationSnapshot, restoreMedicationSnapshot, apptMeds };`, context);
 const app = context.__app;
 const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
 const setNow = at => { context.__clock(at); app.todayUI.now = new context.Date(); };
@@ -446,14 +447,14 @@ test('a limit set or changed this afternoon applies to today; a quit plan begun 
   start({ vices: smoking({ mode: 'reduce', at: '2026-11-09T14:00:00', target: 3, days: [1, 3, 5] }) });
   same([app.limitStatus('smoking', '2026-11-09').mode, app.limitStatus('smoking', '2026-11-09').allowedToday], ['reduce', true]);
 });
-test('changing a dose keeps the doses already noted: the new schedule starts today with today\'s doses on it', () => {
+test('a change to a different medication keeps the doses already noted: the new one starts today with today\'s doses on it', () => {
   setNow('2026-11-09T12:00:00');
   const doses = {};
   for (let d = 1; d <= 8; d++) doses['2026-11-0' + d] = { daily: [{ slot: 0, at: '2026-11-0' + d + 'T08:00:00' }, { slot: 1, at: '2026-11-0' + d + 'T20:00:00' }] };
   doses['2026-11-09'] = { daily: [{ slot: 0, at: '2026-11-09T08:00:00' }] };
   start({ meds: [medication({ startDate: '2026-11-01T12:00:00' })], doses,
     profile: { name: 'Sam', companion: { trackMedications: true, reminders: { 'daily:0': { time: '08:00' }, 'daily:1': { time: '20:00' } } } } });
-  const draft = { id: 'daily', name: 'Sample', dose: '20', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01' };
+  const draft = { id: 'daily', name: 'Sample', dose: '20', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01', change: 'other' };
   assert.equal(app.saveMedication(draft), '');
   const copy = app.S.meds.find(m => m.active);
   assert.notEqual(copy.id, 'daily');
@@ -600,4 +601,405 @@ test('money under 100 shows cents, 100 and up whole', () => {
   same([8.47, 25, 99.99, 99.996, 100, 1240.5, -3].map(amount => money(amount, 'USD', 'en-US')), ['$8.47', '$25.00', '$99.99', '$100.00', '$100', '$1,241', '$0.00']);
   assert.equal(money(8.5, 'EUR', 'en-US'), '€8.50');
   assert.equal(money(8.5, 'EUR', 'de-DE'), '8,50 €');
+});
+
+const oldVersion = (over = {}) => ({ until: '2026-02-01', name: 'Sample', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'], ...over });
+test('a medication without changes has one version', () => {
+  same(app.medVersions(medication()), [{ name: 'Sample', catalogId: '', dose: 10, unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], from: '2026-01-01', until: '' }]);
+});
+test('each day reads the version in effect', () => {
+  const m = medication({ dose: 300, freq: 2, changes: [oldVersion()] });
+  assert.equal(app.medVersion(m, '2026-01-31').dose, 150);
+  assert.equal(app.medVersion(m, '2026-02-01').dose, 300);
+  assert.equal(app.medVersion(m, '2026-02-01').from, '2026-02-01');
+  assert.equal(app.medVersion(m, '2026-01-31').from, '2026-01-01');
+  assert.equal(app.medVersion(m, '2026-01-31').until, '2026-02-01');
+});
+test('a malformed changes list is dropped and the medication kept', () => {
+  const bad = [
+    [{ until: 'nope', dose: 1 }],
+    [oldVersion({ until: '2026-03-01' }), oldVersion({ until: '2026-02-01' })],
+    [oldVersion({ until: '2026-02-01' }), oldVersion({ until: '2026-02-01' })],
+    [oldVersion({ until: '2026-02-30' })],
+    [oldVersion({ unit: 'bottles' })],
+    [oldVersion({ freq: 7 })],
+    [oldVersion({ dose: 'lots' })],
+    [oldVersion({ slots: 'Morning' })]
+  ];
+  for (const changes of bad) {
+    start({ meds: [medication({ changes })] });
+    assert.equal(app.S.meds.length, 1);
+    assert.equal(app.S.meds[0].changes, undefined);
+  }
+  start({ meds: [medication({ changes: [] })] });
+  assert.equal(app.S.meds[0].changes, undefined);
+});
+test('a good changes list survives load', () => {
+  const changes = [oldVersion({ until: '2026-02-01' }), oldVersion({ until: '2026-03-01', dose: 200, freq: 'prn', slots: [] })];
+  start({ meds: [medication({ changes })] });
+  same(app.S.meds[0].changes, changes);
+  const copy = JSON.parse(JSON.stringify(app.S));
+  app.applyState(copy);
+  same(app.S.meds[0].changes, changes);
+});
+
+test('a change saved in one time zone keeps its history when opened in another', () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    setNow('2026-11-09T12:00:00');
+    start({ meds: [medication({ startDate: new context.Date('2026-11-01T12:00:00').toISOString(), changes: [oldVersion({ until: '2026-11-02' })] })] });
+    const saved = JSON.stringify(app.S);
+    process.env.TZ = 'Asia/Tokyo';
+    app.applyState(JSON.parse(saved));
+    const m = app.S.meds[0];
+    same(m.changes, [oldVersion({ until: '2026-11-02' })]);
+    assert.equal(app.medVersion(m, '2026-11-05').dose, 10);
+    assert.equal(app.medVersion(m, '2026-11-01').dose, 150);
+    same(app.medVersions(m).map(v => [v.dose, v.until]), [[150, '2026-11-02'], [10, '']]);
+    assert.equal(app.medVersions(m)[0].from, '2026-11-01');   // the start day is Nov 2 in Tokyo; the first version still ends after it starts
+    assert.equal(app.medVersions(m)[0].until, '2026-11-02');
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+});
+test('a first version that ends before the start day still starts before it ends', () => {
+  const m = medication({ startDate: '2026-03-10T12:00:00', changes: [oldVersion({ until: '2026-03-05' })] });
+  assert.equal(app.medVersions(m)[0].from, '2026-03-04');
+  assert.equal(app.medVersions(m)[0].until, '2026-03-05');
+  assert.equal(app.medVersions(m)[1].from, '2026-03-05');
+});
+
+// A once-a-day medication at 150 mg until Feb 1, twice a day at 300 mg from then on; the morning dose noted every day of January.
+const changed = (over = {}) => medication({ dose: 300, startDate: '2026-01-01T09:00:00', changes: [oldVersion()], ...over });
+const januaryNotes = () => Object.fromEntries(Array.from({ length: 31 }, (_, i) => ['2026-01-' + String(i + 1).padStart(2, '0'), { daily: [{ slot: 0, at: '2026-01-' + String(i + 1).padStart(2, '0') + 'T08:00:00' }] }]));
+test('days before a change are judged by the old schedule', () => {
+  setNow('2026-02-10T12:00:00'); start({ meds: [changed()], doses: januaryNotes() });
+  const old = app.medDayStatus(app.S.meds[0], '2026-01-15');
+  assert.equal(old.expected, 1); assert.equal(old.complete, true);
+  assert.equal(app.medDayStatus(app.S.meds[0], '2026-02-02').expected, 2);
+});
+test('a change does not break the run or adherence', () => {
+  setNow('2026-02-04T12:00:00');
+  const doses = januaryNotes();
+  ['01', '02', '03'].forEach(d => { doses['2026-02-' + d] = { daily: [{ slot: 0, at: '2026-02-' + d + 'T08:00:00' }, { slot: 1, at: '2026-02-' + d + 'T20:00:00' }] }; });
+  start({ meds: [changed()], doses });
+  const a = app.medAdherence(app.S.meds[0], '2026-02-03');
+  assert.equal(a.currentRun, 34); assert.equal(a.daysFullyNoted, 34); assert.equal(a.daysExpected, 34);
+  assert.equal(a.runStartedAt, '2026-01-01');
+});
+test('catch-up after a change lists only that day\'s doses', () => {
+  setNow('2026-02-10T12:00:00');
+  const doses = januaryNotes(); delete doses['2026-01-20'];
+  start({ meds: [changed()], doses });
+  const missed = app.missedDoses(30).filter(m => m.day === '2026-01-20');
+  same(missed.map(m => [m.slot, m.label]), [[0, 'Morning']]);
+});
+test('a note outside its day\'s version is kept but not counted', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 1, at: '2026-01-10T20:00:00' }] } } });
+  assert.equal(app.S.doses['2026-01-10'].daily.length, 1);
+  let st = app.medDayStatus(app.S.meds[0], '2026-01-10');
+  assert.equal(st.noted, 0); assert.equal(st.expected, 1);
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 0, at: '2026-01-10T08:00:00' }, { slot: 1, at: '2026-01-10T20:00:00' }] } } });
+  st = app.medDayStatus(app.S.meds[0], '2026-01-10');
+  assert.equal(st.noted, 1);
+});
+test('scheduled to as-needed: past days still expected, later days not', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [medication({ freq: 'prn', slots: [], dose: 5, changes: [oldVersion({ freq: 2, slots: ['Morning', 'Evening'], dose: 10 })] })], doses: {} });
+  const m = app.S.meds[0];
+  assert.equal(app.medDayStatus(m, '2026-01-15').expected, 2);
+  assert.equal(app.medDayStatus(m, '2026-02-02').expected, 0);
+  assert.equal(app.medDayStatus(m, '2026-02-02').prn, true);
+  assert.equal(app.medAdherence(m, '2026-02-10').daysExpected, 31);
+});
+test('a past day\'s title shows that day\'s dose', () => {
+  setNow('2026-02-10T12:00:00'); start({ meds: [changed({ name: 'Sample' })] });
+  const m = app.S.meds[0];
+  assert.equal(app.medTitle(m, '2026-01-10'), 'Sample · 150 mg');
+  assert.equal(app.medTitle(m, '2026-02-10'), 'Sample · 300 mg');
+  assert.equal(app.medTitle(m), 'Sample · 300 mg');
+});
+test('the Journal shows the dose of the day it lists', () => {
+  setNow('2026-02-10T12:00:00');
+  start({ meds: [changed()], doses: { '2026-01-10': { daily: [{ slot: 0, at: '2026-01-10T08:00:00' }] } } });
+  assert.equal(app.journalDayEvents('2026-01-10')[0].text, 'Sample · 150 mg');
+  assert.equal(app.dayMeds('2026-01-10')[0].title, 'Sample · 150 mg');
+  assert.equal(app.dayMeds('2026-02-10')[0].title, 'Sample · 300 mg');
+  assert.equal(app.journalDoseNoted('2026-01-10'), true);
+});
+
+// Saving a change to a medication that already has dose notes: a new dose or schedule, a fix, or a different medication.
+const noted = (days, over = {}) => Object.fromEntries(days.map(d => [d, { daily: [{ slot: 0, at: d + 'T08:00:00' }, { slot: 1, at: d + 'T20:00:00' }], ...over }]));
+const editDraft = (over = {}) => ({ id: 'daily', name: 'Sample', dose: '10', unit: 'mg', freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:00'], start: '2026-11-01', ...over });
+const startNoted = (med = {}, doses = noted(['2026-11-05', '2026-11-06'])) => {
+  setNow('2026-11-09T12:00:00');
+  start({ meds: [medication({ startDate: '2026-11-01T12:00:00', ...med })], doses });
+};
+test('the change question comes up only for a noted medication whose name, dose, unit or schedule changed', () => {
+  startNoted();
+  assert.equal(app.medChangeAsked(editDraft()), false);
+  assert.equal(app.medChangeAsked(editDraft({ why: 'A note', slots: ['Early', 'Late'], times: ['07:00', '19:00'] })), false);
+  assert.equal(app.medChangeAsked(editDraft({ start: '2026-10-20' })), false);   // a start date alone is a correction
+  assert.equal(app.medChangeAsked(editDraft({ dose: '20' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ unit: 'mcg' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ freq: 'prn' })), true);
+  assert.equal(app.medChangeAsked(editDraft({ name: 'Other' })), true);
+  assert.equal(app.medChangeAsked({ ...editDraft({ dose: '20' }), id: '' }), false);
+  startNoted({}, {});
+  assert.equal(app.medChangeAsked(editDraft({ dose: '20' })), false);
+});
+test('medicationDraftError matches saveMedication field errors', () => {
+  startNoted();
+  const bad = [{ name: '' }, { dose: 'abc' }, { unit: 'zz' }, { left: '5', perDose: '0' }, { slots: ['x'.repeat(21), 'Evening'] }, { id: 'gone' }];
+  for (const over of bad) {
+    const d = editDraft(over);
+    const msg = app.medicationDraftError(d);
+    assert.notEqual(msg, '');
+    assert.equal(msg, app.saveMedication(d));
+  }
+  const ok = editDraft({ dose: '20' });
+  const before = JSON.stringify([app.S.meds, app.S.doses]);
+  assert.equal(app.medicationDraftError(ok), '');
+  assert.equal(JSON.stringify([app.S.meds, app.S.doses]), before);
+});
+test('a name change defaults to a different medication; anything else to a new dose', () => {
+  startNoted();
+  assert.equal(app.medChangeDefault(editDraft({ dose: '20' })), 'dose');
+  assert.equal(app.medChangeDefault(editDraft({ name: 'Other', dose: '20' })), 'other');
+});
+test('a new dose keeps the same medication and remembers the old one up to the day it changed', () => {
+  startNoted();
+  const before = JSON.stringify(app.S.doses);
+  assert.equal(app.saveMedication(editDraft({ dose: '20', freq: 1, slots: ['Morning'], times: ['08:00'] })), '');
+  assert.equal(app.S.meds.length, 1);
+  const m = app.S.meds[0];
+  same([m.id, m.dose, m.freq, m.slots, app.dateKey(m.startDate)], ['daily', 20, 1, ['Morning'], '2026-11-01']);
+  same(m.changes, [{ until: '2026-11-09', name: 'Sample', catalogId: '', dose: 10, unit: 'mg', freq: 2, slots: ['Morning', 'Evening'] }]);
+  assert.equal(JSON.stringify(app.S.doses), before);
+  assert.equal(app.medVersion(m, '2026-11-06').dose, 10);
+});
+test('a new dose can start on an earlier day, but not before the current one began or in the future', () => {
+  startNoted();
+  assert.equal(app.medChangeEarliest(app.S.meds[0]), '2026-11-02');
+  assert.match(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-01' })), /^Choose a day after /);
+  assert.match(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-10' })), /^Choose a day after /);
+  assert.equal(app.S.meds[0].changes, undefined);
+  assert.equal(app.saveMedication(editDraft({ dose: '20', changeFrom: '2026-11-02' })), '');
+  assert.equal(app.S.meds[0].changes[0].until, '2026-11-02');
+});
+test('a second new dose on the day the current one began rewrites it', () => {
+  startNoted({ dose: 20, changes: [oldVersion({ until: '2026-11-09', dose: 10, freq: 2, slots: ['Morning', 'Evening'] })] });
+  assert.equal(app.saveMedication(editDraft({ dose: '30' })), '');
+  const m = app.S.meds[0];
+  same([m.dose, m.changes.length, m.changes[0].dose], [30, 1, 10]);
+});
+test('a new dose from an earlier day can mark the days since as taken, without touching what was noted', () => {
+  startNoted({ freq: 1, slots: ['Morning'] }, {
+    '2026-11-06': { daily: [{ slot: 0, at: '2026-11-06T08:00:00' }] },
+    '2026-11-07': { daily: [{ slot: 1, at: '2026-11-07T20:00:00', skipped: true }] } });
+  const draft = editDraft({ freq: 2, slots: ['Morning', 'Evening'], times: ['08:00', '20:30'], changeFrom: '2026-11-06', changeBackfill: true });
+  assert.equal(app.saveMedication(draft), '');
+  const slotsOn = d => (app.S.doses[d] && app.S.doses[d].daily || []).map(e => [e.slot, !!e.skipped]);
+  same(slotsOn('2026-11-06'), [[0, false], [1, false]]);
+  same(slotsOn('2026-11-07'), [[1, true], [0, false]]);
+  same(slotsOn('2026-11-08'), [[0, false], [1, false]]);
+  same(slotsOn('2026-11-09'), []);
+  assert.equal(app.S.doses['2026-11-06'].daily[1].at, new context.Date('2026-11-06T20:30:00').toISOString());
+  assert.equal(app.S.doses['2026-11-06'].daily[0].at, '2026-11-06T08:00:00');
+});
+test('fixing a mistake rewrites the medication and keeps its earlier versions', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] });
+  assert.equal(app.saveMedication(editDraft({ dose: '15', change: 'fix' })), '');
+  const m = app.S.meds[0];
+  same([app.S.meds.length, m.id, m.dose, m.changes], [1, 'daily', 15, [oldVersion({ until: '2026-11-05' })]]);
+});
+test('a different medication archives the old one with its versions and starts a new one without them', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] }, { ...noted(['2026-11-06']), '2026-11-09': { daily: [{ slot: 0, at: '2026-11-09T08:00:00' }] } });
+  assert.equal(app.saveMedication(editDraft({ name: 'Other', dose: '15' })), '');
+  const old = app.S.meds.find(m => m.id === 'daily'), next = app.S.meds.find(m => m.id !== 'daily');
+  same([old.active, old.changes.length, next.active, 'changes' in next, app.dateKey(next.startDate)], [false, 1, true, false, '2026-11-09']);
+  same(app.S.doses['2026-11-09'][next.id].map(e => e.slot), [0]);
+  assert.equal(app.S.doses['2026-11-09'].daily, undefined);
+  assert.equal(app.S.doses['2026-11-06'].daily.length, 2);
+});
+test('moving the start date is a correction, refused where it would pass a change or hide noted doses', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-05' })] });
+  assert.equal(app.saveMedication(editDraft({ start: '2026-11-05' })), 'Choose a start before this medication’s first change.');
+  startNoted();
+  assert.equal(app.saveMedication(editDraft({ start: '2026-11-06' })), 'Some doses are noted before that day.');
+  assert.equal(app.dateKey(app.S.meds[0].startDate), '2026-11-01');
+  assert.equal(app.saveMedication(editDraft({ start: '2026-10-20' })), '');
+  same([app.S.meds.length, app.S.meds[0].id, app.dateKey(app.S.meds[0].startDate), 'changes' in app.S.meds[0]], [1, 'daily', '2026-10-20', false]);
+});
+test('a new dose with a new number of pills per dose restarts the count; the same count and pills per dose keep it', () => {
+  const asOf = new context.Date('2026-11-02T12:00:00').toISOString();   // after the doses noted on Nov 1, in every zone
+  startNoted({ supply: { left: 30, perDose: 1, asOf } }, noted(['2026-11-01']));
+  const left = String(app.supplyLeft(app.S.meds[0]));
+  assert.equal(left, '30');
+  assert.equal(app.saveMedication(editDraft({ dose: '20', left, perDose: '2' })), '');
+  let m = app.S.meds[0];
+  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf, m.changes.length], ['daily', 30, 2, new context.Date('2026-11-09T12:00:00').toISOString(), 1]);
+  startNoted({ supply: { left: 30, perDose: 1, asOf } }, noted(['2026-11-01']));
+  assert.equal(app.saveMedication(editDraft({ dose: '20', left, perDose: '1' })), '');
+  m = app.S.meds[0];
+  same([m.id, m.supply.left, m.supply.perDose, m.supply.asOf, m.changes.length], ['daily', 30, 1, asOf, 1]);
+});
+
+// Undoing the last change, and joining a medication that was split into two before versions existed.
+test('undoing the last change brings back the version before it and leaves the dose notes alone', () => {
+  startNoted({ dose: 20, freq: 1, slots: ['Morning'], whyThisHelps: 'Kept', supply: { left: 30, perDose: 1, asOf: '2026-11-09T12:00:00' },
+    changes: [oldVersion({ until: '2026-11-03', dose: 5, freq: 2, slots: ['Early', 'Late'] }), oldVersion({ until: '2026-11-07', dose: 10, freq: 2, slots: ['Morning', 'Evening'] })] });
+  app.S.profile.companion.reminders = { 'daily:0': { time: '08:00', label: 'Morning' } };
+  app.S.profile.companion.reminderActions = { 'daily:0': { day: '2026-11-09' } };
+  const doses = JSON.stringify(app.S.doses);
+  assert.equal(app.undoMedicationChange('daily'), true);
+  let m = app.S.meds[0];
+  same([m.id, m.dose, m.freq, m.slots, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left, m.changes.length], ['daily', 10, 2, ['Morning', 'Evening'], '2026-11-01', 'Kept', 30, 1]);
+  assert.equal(JSON.stringify(app.S.doses), doses);
+  assert.equal(app.undoMedicationChange('daily'), true);
+  m = app.S.meds[0];
+  same([m.dose, m.slots, 'changes' in m], [5, ['Early', 'Late'], false]);
+  assert.equal(app.undoMedicationChange('daily'), false);
+  assert.equal(app.undoMedicationChange('missing'), false);
+});
+test('undoing a change to fewer doses drops the dose times past the last one', () => {
+  startNoted({ changes: [oldVersion({ until: '2026-11-07' })] });
+  app.S.profile.companion.reminders = { 'daily:0': { time: '08:00', label: 'Morning' }, 'daily:1': { time: '20:00', label: 'Evening' } };
+  app.S.profile.companion.reminderActions = { 'daily:0': { day: '2026-11-09' }, 'daily:1': { day: '2026-11-09' } };
+  assert.equal(app.undoMedicationChange('daily'), true);
+  same(Object.keys(app.S.profile.companion.reminders), ['daily:0']);
+  same(Object.keys(app.S.profile.companion.reminderActions), ['daily:0']);
+});
+
+// A made-up switch: 150 mg once a day from Aug 31 to Sep 30 (archived), then 300 mg from Oct 1.
+const daysFrom = (first, last) => { const out = []; for (let d = first; d <= last; d = app.dayOffset(d, 1)) out.push(d); return out; };
+const bupropion = (over = {}) => medication({ name: 'Bupropion', dose: 150, freq: 1, slots: ['Morning'], ...over });
+const startSwitch = ({ oldLast = '2026-09-30', newStart = '2026-10-01', extra = {} } = {}) => {
+  setNow('2026-10-09T12:00:00');
+  const doses = {};
+  daysFrom('2026-08-31', oldLast).forEach(d => { doses[d] = { old: [{ slot: 0, at: d + 'T09:00:00' }] }; });
+  daysFrom(newStart, '2026-10-08').forEach(d => { doses[d] = { ...doses[d], new: [{ slot: 0, at: d + 'T09:30:00' }] }; });
+  start({ meds: [bupropion({ id: 'old', startDate: '2026-08-31T12:00:00', active: false }),
+    bupropion({ id: 'new', dose: 300, startDate: newStart + 'T12:00:00', whyThisHelps: 'Mood', supply: { left: 20, perDose: 1, asOf: '2026-10-01T12:00:00' } }),
+    medication({ id: 'other', name: 'Other', startDate: '2026-10-02T12:00:00' })], doses, ...extra });
+};
+test('a clear switch can be joined; the copy with the same name comes first', () => {
+  startSwitch();
+  same(app.medJoinTargets('old').map(m => m.id), ['new', 'other']);
+  same(app.medJoinTargets('new'), []);   // only an archived medication joins a later one
+  startSwitch({ oldLast: '2026-09-28' });   // three days before the switch: still clear, but four before the other one
+  same(app.medJoinTargets('old').map(m => m.id), ['new']);
+});
+test('a copy archived long before the new one began, or noted after it began, cannot be joined', () => {
+  startSwitch({ oldLast: '2026-09-21' });
+  same(app.medJoinTargets('old'), []);
+  startSwitch({ oldLast: '2026-09-27' });
+  same(app.medJoinTargets('old').map(m => m.id), []);
+  startSwitch({ oldLast: '2026-10-03' });
+  same(app.medJoinTargets('old').map(m => m.id), []);
+});
+test('joining keeps one medication with the earlier copy as its first version and all the notes', () => {
+  startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true,
+    reminders: { 'old:0': { time: '09:00', label: 'Morning' }, 'new:0': { time: '09:30', label: 'Morning' } },
+    reminderActions: { 'old:0': { day: '2026-09-30' } },
+    appointments: [{ id: 'a1', day: '2026-10-20', meds: [{ id: 'old', note: 'Ask about sleep' }, { id: 'new' }, { id: 'other' }] }] } } } });
+  app.S.doses['2026-10-01'].old = [{ slot: 0, at: '2026-10-01T08:00:00' }];   // noted under both on the day of the switch
+  app.S.doses['2026-09-30'].new = [{ slot: 0, at: '2026-09-30T07:00:00' }];
+  const snap = app.medicationSnapshot(), before = JSON.stringify(app.S);
+  assert.equal(app.joinMedication('new', 'old'), false);
+  assert.equal(app.joinMedication('old', 'missing'), false);
+  assert.equal(app.joinMedication('old', 'new'), true);
+  same(app.S.meds.map(m => m.id), ['new', 'other']);
+  const m = app.S.meds[0];
+  same([m.dose, app.dateKey(m.startDate), m.whyThisHelps, m.supply.left], [300, '2026-08-31', 'Mood', 20]);
+  same(m.changes, [{ until: '2026-10-01', name: 'Bupropion', catalogId: '', dose: 150, unit: 'mg', freq: 1, slots: ['Morning'] }]);
+  same(app.S.doses['2026-09-15'], { new: [{ slot: 0, at: '2026-09-15T09:00:00' }] });
+  same(app.S.doses['2026-09-30'], { new: [{ slot: 0, at: '2026-09-30T07:00:00' }] });
+  same(app.S.doses['2026-10-01'], { new: [{ slot: 0, at: '2026-10-01T08:00:00' }] });
+  same(app.S.doses['2026-10-02'], { new: [{ slot: 0, at: '2026-10-02T09:30:00' }] });
+  assert.equal(app.medVersion(m, '2026-09-15').dose, 150);
+  same([app.medDayStatus('new', '2026-09-15').expected, app.medDayStatus('new', '2026-09-15').settled], [1, true]);
+  same(Object.keys(app.S.profile.companion.reminders), ['new:0']);
+  same(app.S.profile.companion.reminderActions, {});
+  same(app.S.profile.companion.appointments[0].meds, [{ id: 'new', note: 'Ask about sleep' }, { id: 'other' }]);
+  app.restoreMedicationSnapshot(snap);
+  assert.equal(JSON.stringify(app.S), before);
+});
+test('joining keeps the versions of both copies in order', () => {
+  startSwitch();
+  app.S.meds[0].changes = [oldVersion({ until: '2026-09-10', name: 'Bupropion', dose: 75 })];
+  app.S.meds[1].changes = [oldVersion({ until: '2026-10-05', name: 'Bupropion', dose: 200 })];
+  assert.equal(app.joinMedication('old', 'new'), true);
+  same(app.S.meds[0].changes.map(c => [c.until, c.dose]), [['2026-09-10', 75], ['2026-10-01', 150], ['2026-10-05', 200]]);
+  same(app.medVersions(app.S.meds[0]).map(v => v.from), ['2026-08-31', '2026-09-10', '2026-10-01', '2026-10-05']);
+});
+test('joining merges the notes an appointment had for both copies and leaves other appointments alone', () => {
+  const refs = (one, two) => [{ id: 'old', note: one }, { id: 'new', note: two }];
+  startSwitch({ extra: { profile: { name: 'Sam', companion: { trackMedications: true, reminders: {}, reminderActions: {}, appointments: [
+    { id: 'a1', day: '2026-10-20', meds: refs('Ask about sleep', 'Ask about the dose') },
+    { id: 'a2', day: '2026-10-21', meds: refs('Same', 'Same') },
+    { id: 'a3', day: '2026-10-22', meds: [{ id: 'new' }, { id: 'old', note: 'Only here' }] },
+    { id: 'a4', day: '2026-10-23', meds: [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }] }] } } } });
+  assert.equal(app.joinMedication('old', 'new'), true);
+  const appts = app.S.profile.companion.appointments;
+  same(appts[0].meds, [{ id: 'new', note: 'Ask about sleep; Ask about the dose' }]);
+  same(appts[1].meds, [{ id: 'new', note: 'Same' }]);
+  same(appts[2].meds, [{ id: 'new', note: 'Only here' }]);
+  same(appts[3].meds, [{ id: 'other', note: 'One' }, { id: 'other', note: 'Two' }]);
+});
+test('the appointment summary counts the scheduled days before a switch to as needed', () => {
+  setNow('2026-10-09T12:00:00');
+  const doses = {};
+  daysFrom('2026-09-09', '2026-10-06').forEach(d => { doses[d] = { b: [{ slot: 0, at: d + 'T08:00:00' }] }; });
+  doses['2026-10-08'] = { b: [{ slot: -1, at: '2026-10-08T15:00:00' }] };
+  start({ meds: [medication({ id: 'b', name: 'Sample', dose: 5, freq: 'prn', slots: [], startDate: '2026-09-09T12:00:00',
+    changes: [oldVersion({ until: '2026-10-07', dose: 5 })] })], doses });
+  const row = app.apptMeds({ start: '2026-09-10', end: '2026-10-09', label: 'Last 30 days' }, new Set(['b']))[0];
+  same([row.prn, row.plan, row.line], [true, 'As needed', 'All doses taken on 27 of 27 days · 1 dose as needed on 1 day']);
+  assert.equal(row.glance, 'Sample 5 mg: all doses on 27 of 27 days · 1 dose as needed on 1 day');
+  const recent = app.apptMeds({ start: '2026-10-07', end: '2026-10-09', label: 'x' }, new Set(['b']))[0];
+  same([recent.line, recent.glance], ['1 dose on 1 day', 'Sample 5 mg: 1 dose on 1 day']);
+  const before = app.apptMeds({ start: '2026-09-10', end: '2026-10-06', label: 'x' }, new Set(['b']))[0];
+  assert.equal(before.line, 'All doses taken on 27 of 27 days');
+});
+test('the medication snapshot leaves appointments out when there are none', () => {
+  startSwitch();
+  const snap = app.medicationSnapshot();
+  app.S.profile.companion.appointments = [{ id: 'a1', day: '2026-10-20' }];
+  app.restoreMedicationSnapshot(snap);
+  assert.equal('appointments' in app.S.profile.companion, false);
+});
+test('the appointment summary names a medication change inside the range', () => {
+  start({ meds: [medication({ id: 'b', name: 'Bupropion', dose: 300, freq: 1, slots: ['Morning'], startDate: '2026-08-31T12:00:00',
+    changes: [oldVersion({ until: '2026-10-01', name: 'Bupropion' })] })], doses: {} });
+  setNow('2026-10-09T12:00:00');
+  const rows = app.apptMeds({ start: '2026-09-10', end: '2026-10-09', label: 'Last 30 days' }, new Set(['b']));
+  same(rows[0].changes, ['Since Oct 1 (was 150 mg once a day for 31 days)']);
+  assert.equal(rows[0].title, 'Bupropion 300 mg');
+  assert.ok(rows[0].line.startsWith('All doses taken on'), rows[0].line);
+  same(app.apptMeds({ start: '2026-10-02', end: '2026-10-09', label: 'x' }, new Set(['b']))[0].changes, []);
+});
+test('each tap action name belongs to one screen', () => {
+  // Screens add their actions to one shared ACT map, so a second file using the same name
+  // silently replaces the first. Guided setup wraps the Settings unit and limit actions on purpose.
+  const wraps = new Set(['hunit', 'lim']);
+  const owners = {};
+  for (const file of readdirSync(scripts).filter(f => f.endsWith('.html'))) {
+    const text = readFileSync(join(scripts, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // Object.assign(ACT, {…}), or Object.entries({…}).forEach(… ACT[verb] = …) as in the check-in
+    for (const block of text.matchAll(/Object\.assign\(ACT,\s*\{|Object\.entries\(\{/g)) {
+      let depth = 1, top = '', i = block.index + block[0].length;
+      for (; i < text.length && depth > 0; i++) {
+        const c = text[i];
+        if ('({['.includes(c)) depth++; else if (')}]'.includes(c)) depth--;
+        if (depth === 1) top += c;
+      }
+      if (block[0].startsWith('Object.entries') && !/^\)\.forEach\([^]{0,60}ACT\[/.test(text.slice(i))) continue;
+      for (const [, name] of top.matchAll(/(?:^|[,\n])\s*([A-Za-z_$][\w$]*)\s*:/g)) (owners[name] ??= []).push(file);
+    }
+  }
+  assert.ok(owners.mpick && owners.msv && owners.fnext && owners.fgo && owners.mundo, 'the scan finds the actions');
+  same(Object.entries(owners).filter(([name, files]) => files.length > 1 && !wraps.has(name)).map(([name, files]) => `${name}: ${files.join(', ')}`), []);
 });

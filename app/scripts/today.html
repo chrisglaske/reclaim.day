@@ -71,7 +71,7 @@
     const untimedDoses = [];
     activeMedications().filter(med => !med.startDate || dateKey(med.startDate) <= day)
       .forEach(med => {
-        if (med.freq === 'prn') return;
+        if ((medVersion(med, day) || med).freq === 'prn') return;
         // A dose from before the medication was added stays off Today; Tracking and the Journal can still note it.
         medDayStatus(med, day).doses.filter(dose => !dose.optional).forEach(dose => {
           // "Not taking it today" settles the dose: it goes to Done today as skipped, not taken.
@@ -82,7 +82,7 @@
           if (!time) {
             untimedDoses.push({
               id: med.id + ':' + dose.slot, kind: 'dose', medId: med.id, slot: dose.slot,
-              title: med.name + (med.dose ? ' · ' + med.dose + ' ' + med.unit : ''),
+              title: medTitle(med, day),
               detail: detail, noted: dose.noted, skipped: dose.skipped, reason: dose.reason, at: dose.at, timed: false
             });
             return;
@@ -90,7 +90,7 @@
           const due = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
           tasks.push({
             id: med.id + ':' + dose.slot, kind: 'dose', medId: med.id, slot: dose.slot,
-            title: med.name + (med.dose ? ' · ' + med.dose + ' ' + med.unit : ''),
+            title: medTitle(med, day),
             detail: detail, noted: dose.noted, skipped: dose.skipped, reason: dose.reason, at: dose.at, due: due, time: due, order: due, timed: true,
             nextLabel: dose.label + ' dose · ' + todayTimeLabel(due, now)
           });
@@ -207,8 +207,8 @@
       const start = dateKey(med.startDate);
       return !start || start <= day;
     }).flatMap(med => {
-      const doseLabel = med.name + (med.dose ? ' · ' + med.dose + ' ' + med.unit : '');
-      if (med.freq === 'prn') {
+      const doseLabel = medTitle(med, day);
+      if ((medVersion(med, day) || med).freq === 'prn') {
         return [{ medId: med.id, slot: -1, label: doseLabel + ' · As needed' }];
       }
       return medDayStatus(med, day).doses

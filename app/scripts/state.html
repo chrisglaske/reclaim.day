@@ -34,6 +34,42 @@
 
   // Habit keys in display order. Each habit may store a count `unit`; the first one is its default.
   const STATE_VICES = ['smoking', 'vaping', 'drinking'];
+  // Dose units a medication may use (the same list Settings offers).
+  const STATE_MED_UNITS = ['mg', 'mcg', 'g', 'mL', 'IU', 'pill', 'patch', 'puff', 'drop'];
+
+  // The local YYYY-MM-DD of a date or date string, or '' when it isn't a real one. The same as dateKey, which lives in
+  // core.html: this file also runs on its own (the backup round-trip check loads only state.html).
+  function stateDayKey(value) {
+    const date = typeof value === 'string' && value ? new Date(value) : null;
+    if (!date || Number.isNaN(date.getTime())) return '';
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  }
+
+  // A medication's earlier versions, oldest first, or [] when the list is empty or any entry is malformed: each needs a real
+  // day (`until`) later than the one before, text name and catalog id, a numeric dose, a known unit, 1 to 4 doses a day or
+  // "prn", and text slots. The first `until` isn't checked against the start date: that is a moment, and its local day can
+  // fall a day later in another time zone.
+  function stateMedChanges(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    let previous = '';
+    const result = [];
+    for (const entry of list) {
+      if (!stateObject(entry) || typeof entry.until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.until) || stateDayKey(entry.until + 'T12:00:00') !== entry.until ||
+        (previous && entry.until <= previous) || typeof entry.name !== 'string' || typeof entry.catalogId !== 'string' ||
+        typeof entry.dose !== 'number' || !Number.isFinite(entry.dose) || !STATE_MED_UNITS.includes(entry.unit) ||
+        !(entry.freq === 'prn' || (Number.isInteger(entry.freq) && entry.freq >= 1 && entry.freq <= 4)) ||
+        !Array.isArray(entry.slots) || entry.slots.some(slot => typeof slot !== 'string')) return [];
+      previous = entry.until;
+      result.push({ until: entry.until, name: entry.name, catalogId: entry.catalogId, dose: entry.dose, unit: entry.unit, freq: entry.freq, slots: entry.slots.slice() });
+    }
+    return result;
+  }
+
+  function stateMedChangesField(med) {
+    const changes = stateMedChanges(med.changes);
+    return changes.length ? { changes: changes } : {};
+  }
+
   const STATE_VICE_UNITS = {
     smoking: ['cigarettes', 'rollups', 'cigars'],
     vaping: ['sessions', 'puffs', 'pods', 'ml'],
@@ -317,8 +353,10 @@
         dailyLimit: Number.isInteger(Number(med.dailyLimit)) && Number(med.dailyLimit) > 0
           ? Number(med.dailyLimit)
           : null
+      // Optional: earlier dose or schedule versions with the day each ended; left out when there are none.
+      }, stateMedChangesField(med),
       // Optional: set when the medication was deleted (kept so it can be restored); left out when not.
-      }, typeof med.deletedAt === 'string' && med.deletedAt ? { deletedAt: med.deletedAt } : {},
+      typeof med.deletedAt === 'string' && med.deletedAt ? { deletedAt: med.deletedAt } : {},
       // Optional: when a medication starting that day was added; its doses from earlier that day are optional.
       typeof med.addedAt === 'string' && med.addedAt ? { addedAt: med.addedAt } : {},
       // Optional: pills left as of a moment, and pills per dose, for the running-low note; left out when not set.

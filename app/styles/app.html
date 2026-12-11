@@ -294,6 +294,24 @@
   .legend i.dleg{width:18px;height:0;border-radius:0;background:none;border-top:2px dashed var(--ink);opacity:.55}
   .daycard .legend{margin-bottom:2px}.dfoot{margin:10px 0 0;font-size:14px}
   @media (prefers-reduced-motion:reduce){.dfill,.dval{transition:none}}
+  /* Settings › Edit medication: the step asking what a change is, and a medication's history */
+  fieldset.mchg{border:0;border-top:1px solid var(--line);margin:0;min-width:0}
+  .mchg legend{padding:0;float:left;width:100%}
+  .mchg .cbx{flex-wrap:wrap;font-weight:400;box-shadow:inset 0 0 0 1.5px transparent;transition:box-shadow .15s}
+  .mchg .cbx:has(input:checked){box-shadow:inset 0 0 0 1.5px var(--primary)}
+  .mchg .cbx:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
+  .mchg .cbx>span{flex:1;min-width:0}.mchg .cbx b{display:block;font-weight:600}.mchg .cbx small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+  .mcwhen{display:flex;flex-direction:column;gap:10px;padding:0 0 4px 32px}
+  .mcwhen[hidden]{display:none}
+  .mcwhen .field{max-width:240px}.mcwhen .lbl{margin:0}
+  #mcpast{display:flex;flex-direction:column;gap:10px}#mcpast:empty,#mcbk:empty{display:none}
+  #mcbk .chip{height:auto;padding-top:8px;padding-bottom:8px;border-radius:20px;text-align:left}
+  .mcfoot{flex-wrap:wrap}.mcfoot .help{flex-basis:100%;text-align:right}
+  .mrow small.mchgl{margin-top:2px}
+  .mhist{list-style:none;margin:14px 0 0;padding:0}
+  .mhist li{display:flex;flex-wrap:wrap;gap:2px 14px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+  .mhist li:first-child{border-top:0}.mhist b{font-weight:600}.mhist span{color:var(--muted)}
+  @media (prefers-reduced-motion:reduce){.mchg .cbx{transition:none}}
   @media print{
     .apqbody.min{display:block!important}
     html,body{background:#fff!important;height:auto!important;overflow:visible!important}

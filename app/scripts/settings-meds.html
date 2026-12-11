@@ -42,22 +42,81 @@
       !!dateKey(draft.start) && dateKey(draft.start) < localToday();
   }
 
-  // Everything a medication change can touch, for rolling back a failed save.
+  // Everything a medication change can touch, for rolling back a failed save. Appointments are left out when there are none.
   function medicationSnapshot() {
     const c = S.profile.companion;
-    return JSON.parse(JSON.stringify({ meds: S.meds, doses: S.doses, reminders: c.reminders, reminderActions: c.reminderActions }));
+    return JSON.parse(JSON.stringify({ meds: S.meds, doses: S.doses, reminders: c.reminders, reminderActions: c.reminderActions,
+      appointments: c.appointments }));
   }
   function restoreMedicationSnapshot(snap) {
     S.meds = snap.meds;
     S.doses = snap.doses;
     S.profile.companion.reminders = snap.reminders;
     S.profile.companion.reminderActions = snap.reminderActions;
+    if ('appointments' in snap) S.profile.companion.appointments = snap.appointments;
+    else delete S.profile.companion.appointments;
   }
 
-  // Saves a draft {id, name, dose, unit, freq: 1–4 | 'prn', slots, times, limit, start, why, backfill}.
-  // Returns an error message, or '' once S has changed. A schedule change on a medication with
-  // dose history archives the old schedule and starts a new one, so earlier notes stay with it.
-  function saveMedication(draft) {
+  // The draft's name, dose, unit and how often, read the way saveMedication reads them.
+  function medicationDraftBasics(draft) {
+    const doseText = String(draft.dose == null ? '' : draft.dose).trim();
+    return { name: String(draft.name || '').trim(), dose: doseText === '' ? 0 : Number(doseText), unit: draft.unit,
+      freq: draft.freq === 'prn' ? 'prn' : Number(draft.freq) };
+  }
+
+  // Whether saving should ask what kind of change this is: the medication has dose notes, and its name, dose, unit or how
+  // often differs from what it is now. Dose names, times, the pill count, the note, the daily limit and the start date never ask.
+  function medChangeAsked(draft) {
+    const med = draft && draft.id ? S.meds.find(item => item.id === draft.id) : null;
+    if (!med || !medicationHasDoses(med.id)) return false;
+    const next = medicationDraftBasics(draft);
+    return med.name !== next.name || Number(med.dose) !== next.dose || med.unit !== next.unit || med.freq !== next.freq;
+  }
+
+  // A new name suggests a different medication; anything else a new dose or schedule.
+  function medChangeDefault(draft) {
+    const med = draft && draft.id ? S.meds.find(item => item.id === draft.id) : null;
+    return med && med.name !== medicationDraftBasics(draft).name ? 'other' : 'dose';
+  }
+
+  // The earliest day a new dose or schedule can start: the day after the current one began.
+  function medChangeEarliest(med) {
+    const versions = medVersions(med);
+    return versions.length ? dayOffset(versions[versions.length - 1].from, 1) : '';
+  }
+
+  // Whether any dose of this medication is noted on a day before the given one.
+  function medicationNotedBefore(medId, day) {
+    return Object.keys(S.doses).some(key => key < day && logicObject(S.doses[key]) &&
+      Array.isArray(S.doses[key][medId]) && S.doses[key][medId].length > 0);
+  }
+
+  // Notes each scheduled dose as taken from the first day to yesterday, at its dose time (else noon), leaving alone
+  // any dose already noted or skipped.
+  function fillPastDoses(medId, firstDay, slots, times) {
+    const endDay = dayOffset(localToday(), -1);
+    for (let day = firstDay; day && day <= endDay; day = dayOffset(day, 1)) {
+      if (!logicObject(S.doses[day])) S.doses[day] = {};
+      if (!Array.isArray(S.doses[day][medId])) S.doses[day][medId] = [];
+      slots.forEach((slot, index) => {
+        if (S.doses[day][medId].some(event => Number(event.slot) === index)) return;
+        const takenAt = times[index] ? new Date(day + 'T' + times[index] + ':00') : new Date(day + 'T12:00:00');
+        S.doses[day][medId].push({ slot: index, at: takenAt.toISOString() });
+      });
+    }
+  }
+
+  // Saves a draft {id, name, dose, unit, freq: 1–4 | 'prn', slots, times, limit, start, why, backfill, left, perDose,
+  // change, changeFrom, changeBackfill}. Returns an error message, or '' once S has changed.
+  // When medChangeAsked, `change` says what kind of change it is (left out: medChangeDefault):
+  //   'dose'  a new dose or schedule from `changeFrom` (left out: today). Same medication; the version it replaces is kept
+  //           in `changes`, so earlier days keep reading it. `changeBackfill` notes the new doses from that day to yesterday.
+  //   'fix'   fixing a mistake: the current version is rewritten, earlier ones stay as they are.
+  //   'other' a different medication: the old one is archived with its history and a new one starts today.
+  // Anything else edits in place. Moving the start date is a correction, refused where it would pass the first change or
+  // leave noted doses before the start.
+  // The draft's own fields, read the way saveMedication uses them.
+  function medDraftFields(draft) {
     const name = String(draft.name || '').trim();
     const doseText = String(draft.dose == null ? '' : draft.dose).trim();
     const dose = doseText === '' ? 0 : Number(doseText);
@@ -72,6 +131,11 @@
     const why = String(draft.why || '').trim();
     const leftText = String(draft.left == null ? '' : draft.left).trim(), perDoseText = String(draft.perDose == null ? '' : draft.perDose).trim();
     const pillsLeft = prn || leftText === '' ? null : Number(leftText), pillsPerDose = perDoseText === '' ? 1 : Number(perDoseText);
+    return { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose };
+  }
+  // '' when the draft's own fields are valid, else the message saveMedication would return for them. Changes nothing.
+  function medicationDraftError(draft) {
+    const { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose } = medDraftFields(draft);
     if (!name) return 'Add a name for this medication';
     if (name.length > 40) return 'Keep the name to 40 characters.';
     if (!Number.isFinite(dose) || dose < 0) return 'Enter the dose as a number, like 150.';
@@ -84,9 +148,37 @@
     if (times.some(time => time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return 'Enter valid dose times or leave them blank.';
     if (slots.some(slot => slot.length > 20)) return 'Keep each dose name to 20 characters.';
     if (why.length > 500) return 'Keep the note to 500 characters.';
+    if (draft.id && !S.meds.some(med => med.id === draft.id)) return 'This medication is no longer available.';
+    return '';
+  }
+  function saveMedication(draft) {
+    const error = medicationDraftError(draft);
+    if (error) return error;
+    const { name, dose, startDay, prn, count, slots, times, dailyLimit, why, pillsLeft, pillsPerDose } = medDraftFields(draft);
     const existingIndex = draft.id ? S.meds.findIndex(med => med.id === draft.id) : -1;
-    if (draft.id && existingIndex < 0) return 'This medication is no longer available.';
     const previousMed = existingIndex >= 0 ? S.meds[existingIndex] : null;
+    const today = localToday();
+    const previousStart = previousMed ? dateKey(previousMed.startDate) : '';
+    const change = medChangeAsked(draft) ? (['dose', 'fix', 'other'].includes(draft.change) ? draft.change : medChangeDefault(draft)) : '';
+    const changes = previousMed && Array.isArray(previousMed.changes) ? previousMed.changes.slice() : [];
+    if (previousMed && change !== 'other' && change !== 'dose' && startDay !== previousStart) {
+      if (changes.length && startDay >= changes[0].until) return 'Choose a start before this medication’s first change.';
+      if (startDay > previousStart && medicationNotedBefore(previousMed.id, startDay)) return 'Some doses are noted before that day.';
+    }
+    // A new dose or schedule from a day after the current version began, up to today. When the current version itself
+    // began today, it is rewritten instead of adding a version that would last no days.
+    let changeFrom = '';
+    if (change === 'dose') {
+      const current = medVersions(previousMed).pop();
+      if (current.from !== today) {
+        changeFrom = draft.changeFrom ? dateKey(draft.changeFrom) : today;
+        if (!changeFrom || changeFrom < medChangeEarliest(previousMed) || changeFrom > today) {
+          return 'Choose a day after ' + new Date(current.from + 'T12:00:00').toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' }) + ', up to today.';
+        }
+        changes.push({ until: changeFrom, name: previousMed.name, catalogId: previousMed.catalogId || '', dose: Number(previousMed.dose),
+          unit: previousMed.unit, freq: previousMed.freq, slots: previousMed.slots.slice() });
+      }
+    }
     const catalog = medicationCatalogMatch(name);
     const sameName = !!previousMed && previousMed.name === name;
     const catalogId = sameName ? previousMed.catalogId : catalog ? catalog.id : '';
@@ -99,10 +191,11 @@
       previousMed.freq !== (prn ? 'prn' : count) ||
       dateKey(previousMed.startDate) !== startDay
     );
-    const preserveScheduleHistory = scheduleChanged && medicationHasDoses(previousMed.id);
-    // A changed schedule with its start date left as it was begins today: the earlier doses stay with the old
-    // schedule, so past days aren't read as missed and a dose already noted today stays noted.
-    const fromDay = preserveScheduleHistory && startDay === dateKey(previousMed.startDate) && startDay < localToday() ? localToday() : startDay;
+    const preserveScheduleHistory = change === 'other';
+    // A different medication with its start date left as it was begins today: the earlier doses stay with the old one,
+    // so past days aren't read as missed and a dose already noted today stays noted. A new dose keeps the first start.
+    const fromDay = change === 'dose' ? previousStart
+      : preserveScheduleHistory && startDay === previousStart && startDay < today ? today : startDay;
     const backfill = !!draft.backfill && shouldOfferMedicationBackfill({ id: draft.id, freq: prn ? 'prn' : count, start: startDay });
     let id = draft.id;
     if (!id || preserveScheduleHistory) {
@@ -127,45 +220,32 @@
       whyThisHelps: why,
       dailyLimit: dailyLimit
     });
-    // Saving restarts the count from the number shown, so a changed schedule (a new copy of the medication) keeps counting from there.
+    if (preserveScheduleHistory || !changes.length) delete nextMedication.changes;
+    else nextMedication.changes = changes;
+    // Saving restarts the count from the number shown when it or the pills per dose changed, or for a different medication (a new id).
     // An unchanged count keeps counting from when it was set, so doses noted later for an earlier time still count.
     if (pillsLeft !== null && id === (previousMed && previousMed.id) && previousMed.supply &&
       pillsLeft === supplyLeft(previousMed) && pillsPerDose === previousMed.supply.perDose) nextMedication.supply = previousMed.supply;
     else if (pillsLeft !== null) nextMedication.supply = { left: pillsLeft, perDose: pillsPerDose, asOf: new Date().toISOString() };
     else delete nextMedication.supply;
     // When a medication is new from today, the moment it was added: earlier doses that day are optional.
-    if (id !== (previousMed && previousMed.id) && fromDay === localToday()) nextMedication.addedAt = new Date().toISOString();
-    else if (!previousMed || dateKey(previousMed.startDate) !== startDay) delete nextMedication.addedAt;
+    if (id !== (previousMed && previousMed.id) && fromDay === today) nextMedication.addedAt = new Date().toISOString();
+    else if (!previousMed || previousStart !== fromDay) delete nextMedication.addedAt;
     if (preserveScheduleHistory) {
       S.meds.splice(existingIndex, 1, Object.assign({}, previousMed, { active: false }));
       S.meds.push(nextMedication);
-      const today = logicObject(S.doses[localToday()]) ? S.doses[localToday()] : null;
-      if (fromDay === localToday() && today && Array.isArray(today[previousMed.id])) {
+      const notes = logicObject(S.doses[today]) ? S.doses[today] : null;
+      if (fromDay === today && notes && Array.isArray(notes[previousMed.id])) {
         const fits = event => prn ? Number(event.slot) === -1 : Number(event.slot) >= 0 && Number(event.slot) < slots.length;
-        const moved = today[previousMed.id].filter(fits), kept = today[previousMed.id].filter(event => !fits(event));
-        if (moved.length) today[id] = (Array.isArray(today[id]) ? today[id] : []).concat(moved);
-        if (kept.length) today[previousMed.id] = kept; else delete today[previousMed.id];
+        const moved = notes[previousMed.id].filter(fits), kept = notes[previousMed.id].filter(event => !fits(event));
+        if (moved.length) notes[id] = (Array.isArray(notes[id]) ? notes[id] : []).concat(moved);
+        if (kept.length) notes[previousMed.id] = kept; else delete notes[previousMed.id];
       }
     } else if (existingIndex >= 0) S.meds.splice(existingIndex, 1, nextMedication);
     else S.meds.push(nextMedication);
 
-    if (backfill) {
-      const lastDay = new Date(localToday() + 'T12:00:00');
-      lastDay.setDate(lastDay.getDate() - 1);
-      const endDay = dateKey(lastDay);
-      const cursor = new Date(startDay + 'T12:00:00');
-      while (dateKey(cursor) <= endDay) {
-        const day = dateKey(cursor);
-        if (!logicObject(S.doses[day])) S.doses[day] = {};
-        if (!Array.isArray(S.doses[day][id])) S.doses[day][id] = [];
-        slots.forEach((slot, index) => {
-          if (S.doses[day][id].some(event => Number(event.slot) === index)) return;
-          const takenAt = times[index] ? new Date(day + 'T' + times[index] + ':00') : new Date(day + 'T12:00:00');
-          S.doses[day][id].push({ slot: index, at: takenAt.toISOString() });
-        });
-        cursor.setDate(cursor.getDate() + 1);
-      }
-    }
+    if (backfill) fillPastDoses(id, startDay, slots, times);
+    else if (changeFrom && changeFrom < today && !prn && draft.changeBackfill) fillPastDoses(id, changeFrom, slots, times);
 
     for (let index = 0; index < 4; index += 1) {
       const key = id + ':' + index;
@@ -174,6 +254,99 @@
       if ((scheduleChanged || remindersChanged) && !preserveScheduleHistory) delete S.profile.companion.reminderActions[key];
     }
     return '';
+  }
+
+  // Undo last change: the version before the current one becomes current again. The start date, pill count, note and daily
+  // limit stay, and so do the dose notes. Dose times past the restored number of doses are dropped, as a save does.
+  function undoMedicationChange(medId) {
+    const med = S.meds.find(item => item.id === medId);
+    if (!med || !Array.isArray(med.changes) || !med.changes.length) return false;
+    const last = med.changes.pop();
+    if (med.name !== last.name) {
+      const catalog = medicationCatalogMatch(last.name);
+      med.timeline = catalog ? catalog.timeline || null : null;
+      med.alcohol = catalog ? catalog.alcohol || null : null;
+    }
+    Object.assign(med, { name: last.name, catalogId: last.catalogId || '', dose: Number(last.dose), unit: last.unit, freq: last.freq,
+      slots: last.slots.slice() });
+    if (!med.changes.length) delete med.changes;
+    const c = S.profile.companion;
+    for (let index = 0; index < 4; index += 1) {
+      const key = medId + ':' + index;
+      if (index >= med.slots.length) { delete c.reminders[key]; delete c.reminderActions[key]; }
+      else if (logicObject(c.reminders[key])) c.reminders[key].label = med.slots[index];
+    }
+    return true;
+  }
+
+  // The days with a dose note (taken or skipped) for a medication, oldest first.
+  function medicationNotedDays(medId) {
+    return Object.keys(S.doses).filter(day => logicObject(S.doses[day]) && Array.isArray(S.doses[day][medId]) &&
+      S.doses[day][medId].length > 0).sort();
+  }
+
+  // The active medications an archived one can be joined with: only a clear switch, where the new one began after the old
+  // one's current version and the old one's last dose note is on that day or up to 3 days before it (none after). Those
+  // with the same name come first.
+  function medJoinTargets(oldId) {
+    const old = S.meds.find(item => item.id === oldId);
+    if (!old || old.active || old.deletedAt) return [];
+    const lastNoted = medicationNotedDays(oldId).pop();
+    const versions = medVersions(old);
+    if (!lastNoted || !versions.length) return [];
+    const oldFrom = versions[versions.length - 1].from;
+    const targets = S.meds.filter(med => {
+      const start = logicObject(med) && med.id !== oldId && med.active && !med.deletedAt ? dateKey(med.startDate) : '';
+      return !!start && start > oldFrom && lastNoted <= start && lastNoted >= dayOffset(start, -3);
+    });
+    const sameName = med => med.name.toLocaleLowerCase() === old.name.toLocaleLowerCase() ? 0 : 1;
+    return targets.map((med, index) => ({ med, index })).sort((a, b) => sameName(a.med) - sameName(b.med) || a.index - b.index)
+      .map(item => item.med);
+  }
+
+  // Joins an archived medication into the one that replaced it: the old one's versions come first in the new one's history,
+  // which then starts when the old one did. Its dose notes move over day by day; where both have a note for the same dose
+  // on a day, the earlier one is kept. Its dose times go, and appointments that listed it list the new one instead.
+  function joinMedication(oldId, newId) {
+    if (!medJoinTargets(oldId).some(med => med.id === newId)) return false;
+    const old = S.meds.find(item => item.id === oldId), next = S.meds.find(item => item.id === newId);
+    const switchDay = dateKey(next.startDate);
+    next.changes = (Array.isArray(old.changes) ? old.changes : []).concat([{ until: switchDay, name: old.name,
+      catalogId: old.catalogId || '', dose: Number(old.dose), unit: old.unit, freq: old.freq, slots: old.slots.slice() }],
+    Array.isArray(next.changes) ? next.changes : []);
+    next.startDate = old.startDate;
+    const time = event => { const at = new Date(event.at).getTime(); return Number.isFinite(at) ? at : Infinity; };
+    medicationNotedDays(oldId).forEach(day => {
+      const notes = S.doses[day];
+      let mine = Array.isArray(notes[newId]) ? notes[newId].slice() : [];
+      const moved = notes[oldId].filter(event => {
+        if (!logicObject(event) || Number(event.slot) < 0) return true;
+        const twin = mine.find(other => logicObject(other) && Number(other.slot) === Number(event.slot));
+        if (!twin) return true;
+        if (time(event) >= time(twin)) return false;
+        mine = mine.filter(other => other !== twin);
+        return true;
+      });
+      notes[newId] = moved.concat(mine);
+      delete notes[oldId];
+    });
+    S.meds = S.meds.filter(med => med !== old);
+    for (let slot = 0; slot < 4; slot += 1) {
+      delete S.profile.companion.reminders[oldId + ':' + slot];
+      delete S.profile.companion.reminderActions[oldId + ':' + slot];
+    }
+    // An appointment that listed both keeps one entry, in the old one's place, with both notes (the old one's first).
+    (Array.isArray(S.profile.companion.appointments) ? S.profile.companion.appointments : []).forEach(appt => {
+      if (!logicObject(appt) || !Array.isArray(appt.meds)) return;
+      const listed = id => appt.meds.filter(ref => logicObject(ref) && ref.id === id);
+      const both = listed(oldId).concat(listed(newId));
+      if (!both.length || both[0].id !== oldId) return;
+      const notes = [...new Set(both.map(ref => typeof ref.note === 'string' ? ref.note : '').filter(Boolean))];
+      const merged = Object.assign({}, ...both.slice().reverse(), { id: newId });
+      if (notes.length) merged.note = notes.join('; ');
+      appt.meds = appt.meds.filter(ref => ref === both[0] || !both.includes(ref)).map(ref => ref === both[0] ? merged : ref);
+    });
+    return true;
   }
 
   // Archive (false) or bring back (true). An archived medication keeps its history but leaves Today and Tracking.
